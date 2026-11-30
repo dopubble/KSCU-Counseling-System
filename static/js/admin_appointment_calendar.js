@@ -95,6 +95,17 @@
         }
     }
 
+    function counselingMethodDetailLabel(props) {
+        if ((props.counseling_method || "") === "REMOTE") {
+            return "비대면";
+        }
+        const location = props.location_label || "";
+        if (location.indexOf("구로") !== -1) {
+            return "대면(구로)";
+        }
+        return "대면(종로)";
+    }
+
     function openDetailModal(event) {
         if (!detailModal) return;
         const props = event.extendedProps || {};
@@ -114,7 +125,7 @@
         );
         setDetail("detailSession", "상담 회차", sessionLabel);
         setDetail("detailScheduled", "확정 일시", formatScheduledRange(event));
-        setDetail("detailMethod", "상담 방식", props.counseling_method_label);
+        setDetail("detailMethod", "상담 방식", counselingMethodDetailLabel(props));
         setDetail("detailStatus", "예약 상태", props.status_label);
         setDetail("detailCase", "사례 번호", props.case_number);
 
@@ -193,10 +204,14 @@
         eventDisplay: gcalUi ? "block" : "auto",
         displayEventTime: true,
         eventTimeFormat: {
-            hour: "numeric",
+            hour: "2-digit",
             minute: "2-digit",
-            meridiem: "short",
-            hour12: true,
+            hour12: false,
+        },
+        slotLabelFormat: {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
         },
         headerToolbar: headerToolbarForViewport(),
         buttonText: {

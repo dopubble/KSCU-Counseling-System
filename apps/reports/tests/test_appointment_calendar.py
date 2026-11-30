@@ -683,7 +683,7 @@ class AdminCalendarCampusTitleTests(TestCase):
 
     def test_jongno_guro_remote_and_blank_titles(self):
         _apt, jongno = self._event(method=CounselingMethod.IN_PERSON, campus=InPersonCampus.JONGNO)
-        self.assertEqual(jongno["title"], "김정옥 (2회차/종로)")
+        self.assertEqual(jongno["title"], "김정옥(2회차/종로)")
         self.assertEqual(jongno["extendedProps"]["counselor_name"], "박상담")
         self.assertEqual(jongno["extendedProps"]["session_number"], 2)
         self.assertEqual(jongno["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])
@@ -693,7 +693,7 @@ class AdminCalendarCampusTitleTests(TestCase):
             campus=InPersonCampus.GURO,
             when=self.when + timedelta(hours=1),
         )
-        self.assertEqual(guro["title"], "김정옥 (2회차/구로)")
+        self.assertEqual(guro["title"], "김정옥(2회차/구로)")
         self.assertEqual(guro["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])
 
         _apt, blank = self._event(
@@ -701,14 +701,14 @@ class AdminCalendarCampusTitleTests(TestCase):
             campus="",
             when=self.when + timedelta(hours=2),
         )
-        self.assertEqual(blank["title"], "김정옥 (2회차/종로)")
+        self.assertEqual(blank["title"], "김정옥(2회차/종로)")
 
         _apt, remote = self._event(
             method=CounselingMethod.REMOTE,
             campus=InPersonCampus.GURO,
             when=self.when + timedelta(hours=3),
         )
-        self.assertEqual(remote["title"], "김정옥 (2회차)")
+        self.assertEqual(remote["title"], "김정옥(2회차)")
         self.assertNotIn("/구로", remote["title"])
         self.assertNotIn("/종로", remote["title"])
 
@@ -717,7 +717,7 @@ class AdminCalendarCampusTitleTests(TestCase):
             method=CounselingMethod.IN_PERSON,
             campus=InPersonCampus.JONGNO,
         )
-        self.assertEqual(before["title"], "김정옥 (2회차/종로)")
+        self.assertEqual(before["title"], "김정옥(2회차/종로)")
 
         counselor_events = build_calendar_events(
             start=self.day_start,
@@ -737,7 +737,7 @@ class AdminCalendarCampusTitleTests(TestCase):
             include_campus_in_title=True,
         )
         after = next(item for item in events if item["id"] == str(appointment.pk))
-        self.assertEqual(after["title"], "김정옥 (2회차/구로)")
+        self.assertEqual(after["title"], "김정옥(2회차/구로)")
         self.assertEqual(after["start"], before["start"])
         self.assertEqual(after["extendedProps"]["counselor_name"], "박상담")
         self.assertEqual(after["extendedProps"]["session_number"], 2)
@@ -751,6 +751,6 @@ class AdminCalendarCampusTitleTests(TestCase):
         remote = next(
             item for item in events if item["extendedProps"]["counseling_method"] == CounselingMethod.REMOTE
         )
-        self.assertEqual(in_person["title"], "박내담 (2회차/종로)")
-        self.assertEqual(remote["title"], "김내담 (3회차)")
+        self.assertEqual(in_person["title"], "박내담(2회차/종로)")
+        self.assertEqual(remote["title"], "김내담(3회차)")
         self.assertEqual(in_person["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])

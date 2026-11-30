@@ -51,11 +51,14 @@ def admin_calendar_event_title(
     campus=None,
     include_campus: bool = False,
 ) -> str:
-    """기존 제목 `이름 (N회차)`을 유지하고, 관리자 대면 일정에만 `/종로` 또는 `/구로`를 붙인다."""
+    """관리자 제목은 `이름(N회차)`이고, 대면에만 `/종로` 또는 `/구로`를 붙인다."""
     session_label = f"{session_number}회차" if session_number else "회차 미지정"
     if include_campus and not is_remote:
         session_label = f"{session_label}/{admin_calendar_campus_short(campus)}"
-    return f"{client_name or '내담자'} ({session_label})"
+    name = client_name or "내담자"
+    if include_campus:
+        return f"{name}({session_label})"
+    return f"{name} ({session_label})"
 
 DEFAULT_ZOOM_HOST_POOL = ("host_01", "host_02")
 
@@ -422,7 +425,7 @@ def get_mock_calendar_events(*, base_date: datetime | None = None) -> list[dict[
     samples = [
         {
             "id": "mock-1",
-            "title": "김내담 (3회차)",
+            "title": "김내담(3회차)",
             "start": (day + timedelta(hours=14)).isoformat(),
             "end": (day + timedelta(hours=15)).isoformat(),
             "counselor": "박상담",
@@ -438,7 +441,7 @@ def get_mock_calendar_events(*, base_date: datetime | None = None) -> list[dict[
         },
         {
             "id": "mock-2",
-            "title": "이내담 (1회차)",
+            "title": "이내담(1회차)",
             "start": (day + timedelta(hours=14, minutes=30)).isoformat(),
             "end": (day + timedelta(hours=15, minutes=30)).isoformat(),
             "counselor": "최상담",
@@ -454,7 +457,7 @@ def get_mock_calendar_events(*, base_date: datetime | None = None) -> list[dict[
         },
         {
             "id": "mock-3",
-            "title": "박내담 (2회차/종로)",
+            "title": "박내담(2회차/종로)",
             "start": (day + timedelta(days=1, hours=11)).isoformat(),
             "end": (day + timedelta(days=1, hours=11, minutes=50)).isoformat(),
             "counselor": "정상담",
