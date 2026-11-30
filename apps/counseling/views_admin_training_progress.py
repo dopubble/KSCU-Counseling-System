@@ -30,6 +30,7 @@ from apps.counseling.training_enrollment import (
     training_enrollment_cohorts,
 )
 from apps.counseling.training_progress import (
+    format_counseling_experience_method_label,
     get_cohort_counselors_training_progress,
     get_counselor_training_progress,
 )
@@ -58,6 +59,11 @@ def _list_display(progress: dict) -> dict:
         "counseling_label": (
             f"{progress['counseling_assigned_count']}/"
             f"{progress['journal_completed_count']}시간"
+        ),
+        "counseling_method_label": format_counseling_experience_method_label(
+            in_person_minutes=progress["counseling_in_person_minutes"],
+            remote_minutes=progress["counseling_remote_minutes"],
+            unknown_minutes=progress["counseling_unknown_minutes"],
         ),
         "termination_label": (
             f"{progress['termination_required_count']}/"

@@ -73,8 +73,9 @@
                         <td class="text-nowrap {% if row.display.intake_done %}text-success{% endif %}">
                             {{ row.display.intake_label }}
                         </td>
-                        <td class="text-nowrap {% if row.display.counseling_done %}text-success{% endif %}">
-                            {{ row.display.counseling_label }}
+                        <td class="{% if row.display.counseling_done %}text-success{% endif %}">
+                            <span class="text-nowrap">{{ row.display.counseling_label }}</span>
+                            <span class="d-block small text-muted fw-normal text-nowrap lh-sm">↳ {{ row.display.counseling_method_label }}</span>
                         </td>
                         <td class="text-nowrap {% if row.display.termination_done %}text-success{% endif %}">
                             {{ row.display.termination_label }}

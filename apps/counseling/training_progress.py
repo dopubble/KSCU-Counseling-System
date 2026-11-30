@@ -120,6 +120,34 @@ def format_training_method_summary(
     return " / ".join(parts)
 
 
+def _recognized_hour_label(total_minutes: int) -> str:
+    """인정시간 목록용. 0은 '0시간', 그 외는 기존 분 표기."""
+    minutes = max(int(total_minutes or 0), 0)
+    if minutes == 0:
+        return "0시간"
+    return format_training_minutes(minutes)
+
+
+def format_counseling_experience_method_label(
+    *,
+    in_person_minutes: int,
+    remote_minutes: int,
+    unknown_minutes: int = 0,
+) -> str:
+    """상담자 경험 인정시간을 비대면·대면으로 나타낸다.
+
+    분은 기존 상담자 경험 방식 버킷이다. 0시간도 두 방식은 생략하지 않는다.
+    회기 스냅샷과 사례 방식이 모두 비어 방식 미확인으로 남은 분만 뒤에 붙인다.
+    """
+    parts = [
+        f"비대면 {_recognized_hour_label(remote_minutes)}",
+        f"대면 {_recognized_hour_label(in_person_minutes)}",
+    ]
+    if unknown_minutes:
+        parts.append(f"방식 미확인 {_recognized_hour_label(unknown_minutes)}")
+    return " · ".join(parts)
+
+
 def _percent(completed: int, required: int) -> int:
     if required <= 0:
         return 0

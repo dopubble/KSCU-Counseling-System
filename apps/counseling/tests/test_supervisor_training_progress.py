@@ -335,12 +335,24 @@ class SupervisorTrainingProgressListTests(TestCase):
         self.assertContains(sv_response, "총 수련시간")
         self.assertContains(sv_response, admin_row["display"]["intake_label"])
         self.assertContains(sv_response, admin_row["display"]["counseling_label"])
+        self.assertEqual(admin_row["display"]["counseling_label"], "20/18시간")
+        self.assertEqual(
+            admin_row["display"]["counseling_method_label"],
+            "비대면 10시간 · 대면 8시간",
+        )
+        self.assertEqual(
+            admin_row["progress"]["counseling_in_person_minutes"]
+            + admin_row["progress"]["counseling_remote_minutes"]
+            + admin_row["progress"]["counseling_unknown_minutes"],
+            admin_row["progress"]["counseling_completed_minutes"],
+        )
+        self.assertContains(admin_response, "↳ 비대면 10시간 · 대면 8시간")
+        self.assertContains(sv_response, "↳ 비대면 10시간 · 대면 8시간")
         self.assertContains(sv_response, admin_row["display"]["termination_label"])
         self.assertContains(sv_response, admin_row["display"]["supervision_label"])
         self.assertContains(sv_response, admin_row["display"]["case_report_label"])
         self.assertContains(sv_response, admin_row["display"]["training_time_label"])
-        self.assertNotContains(sv_response, "대면 ")
-        self.assertNotContains(sv_response, "비대면 ")
+        self.assertNotContains(sv_response, "대면 8시간 / 비대면 10시간")
 
 
 class SupervisorTrainingProgressDetailTests(TestCase):

@@ -2,12 +2,18 @@
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import Client as HttpClient, TestCase
+from django.test import Client as HttpClient, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.accounts.models import CounselorProfile, User, UserRole, UserStatus
+from apps.accounts.models import (
+    CounselorProfile,
+    SupervisorProfile,
+    User,
+    UserRole,
+    UserStatus,
+)
 from apps.counseling.models import (
     ApplicationStatus,
     Case,
@@ -24,10 +30,12 @@ from apps.counseling.models import (
     TrainingEnrollmentStatus,
 )
 from apps.counseling.training_progress import (
+    format_counseling_experience_method_label,
     get_cohort_counselors_training_progress,
     get_counselor_training_progress,
 )
 from apps.documents.models import ConsentDocType, ConsentDocument
+from apps.scheduling.models import Appointment, AppointmentStatus
 from apps.sessions_app.models import CounselingJournal, TerminationCounselingRecord
 
 
@@ -388,6 +396,7 @@ class AdminTrainingProgressBatchParityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "2/1건", count=2)
         self.assertContains(response, "18/3시간")
+        self.assertContains(response, "↳ 비대면 0시간 · 대면 3시간")
         self.assertNotContains(response, "3/18시간")
         self.assertContains(response, "9/7회")
         self.assertNotContains(response, "7/9회")
@@ -395,7 +404,7 @@ class AdminTrainingProgressBatchParityTests(TestCase):
         self.assertNotContains(response, "1/2사례")
         self.assertNotContains(response, "공개사례발표")
         self.assertContains(response, 'title="출석률 88%"')
-        # 목록은 총시간만 표시 (대면 4 + 비대면 7 = 11시간). 방식별 분리는 상세에서만.
+        # 상담자 경험만 대면·비대면으로 나눈다. 총 수련시간 요약은 목록에 넣지 않는다.
         self.assertContains(response, "총 수련시간")
         self.assertContains(response, "11시간")
         self.assertNotContains(response, "대면 4시간 / 비대면 7시간")
@@ -722,6 +731,287 @@ class AdminTrainingRecordSubmissionTests(TestCase):
         self.assertContains(other_detail, "상담 진행 중")
         self.assertNotContains(other_detail, "CASE-SUB-DONE")
         self.assertNotContains(other_detail, "CASE-SUB-CLOSED")
+
+
+class CounselingExperienceMethodLabelTests(SimpleTestCase):
+    def test_orders_remote_then_in_person_and_keeps_zero_hours(self):
+        self.assertEqual(
+            format_counseling_experience_method_label(
+                in_person_minutes=7 * 60,
+                remote_minutes=12 * 60,
+            ),
+            "비대면 12시간 · 대면 7시간",
+        )
+        self.assertEqual(
+            format_counseling_experience_method_label(
+                in_person_minutes=0,
+                remote_minutes=0,
+            ),
+            "비대면 0시간 · 대면 0시간",
+        )
+
+    def test_unknown_minutes_stay_separate(self):
+        self.assertEqual(
+            format_counseling_experience_method_label(
+                in_person_minutes=60,
+                remote_minutes=120,
+                unknown_minutes=180,
+            ),
+            "비대면 2시간 · 대면 1시간 · 방식 미확인 3시간",
+        )
+
+
+class AdminCounselingExperienceMethodListTests(TestCase):
+    """수련생 목록의 상담자 경험 대면·비대면 구분.
+
+    총시간 식은 그대로 두고, 완료 일지만 기존 방식 버킷으로 나눈다.
+    """
+
+    def setUp(self):
+        self.admin = _user("method-admin@example.com", "방식관리", UserRole.ADMIN)
+        self.supervisor = _user("method-sv@example.com", "방식수퍼", UserRole.SUPERVISOR)
+        SupervisorProfile.objects.update_or_create(
+            user=self.supervisor,
+            defaults={"assigned_cohorts": [1, 2]},
+        )
+        self.admin_http = HttpClient()
+        self.admin_http.force_login(self.admin)
+        self.sv_http = HttpClient()
+        self.sv_http.force_login(self.supervisor)
+
+    def _lists(self, cohort):
+        admin = self.admin_http.get(
+            reverse("admin_panel:training_progress"), {"cohort": str(cohort)}
+        )
+        supervisor = self.sv_http.get(
+            reverse("supervisor:training_progress"), {"cohort": str(cohort)}
+        )
+        self.assertEqual(admin.status_code, 200)
+        self.assertEqual(supervisor.status_code, 200)
+        return admin, supervisor
+
+    def _row(self, admin_response, supervisor_response, counselor):
+        admin_row = next(
+            row
+            for row in admin_response.context["rows"]
+            if row["counselor"].pk == counselor.pk
+        )
+        supervisor_row = next(
+            row
+            for row in supervisor_response.context["rows"]
+            if row["counselor"].pk == counselor.pk
+        )
+        self.assertEqual(admin_row["display"], supervisor_row["display"])
+        self.assertEqual(admin_row["progress"], supervisor_row["progress"])
+        enrollment = admin_row["enrollment"]
+        individual = get_counselor_training_progress(
+            counselor, training_enrollment=enrollment
+        )
+        for key in (
+            "counseling_assigned_count",
+            "journal_completed_count",
+            "counseling_completed_minutes",
+            "counseling_in_person_minutes",
+            "counseling_remote_minutes",
+            "counseling_unknown_minutes",
+        ):
+            self.assertEqual(admin_row["progress"][key], individual[key], key)
+        return admin_row
+
+    def _assert_split(self, row, response, *, label, method_label):
+        progress = row["progress"]
+        self.assertEqual(
+            row["display"]["counseling_label"],
+            f"{progress['counseling_assigned_count']}/{progress['journal_completed_count']}시간",
+        )
+        self.assertEqual(row["display"]["counseling_label"], label)
+        self.assertEqual(
+            progress["counseling_in_person_minutes"]
+            + progress["counseling_remote_minutes"]
+            + progress["counseling_unknown_minutes"],
+            progress["counseling_completed_minutes"],
+        )
+        self.assertEqual(
+            progress["counseling_completed_minutes"],
+            progress["journal_completed_count"] * 60,
+        )
+        self.assertEqual(row["display"]["counseling_method_label"], method_label)
+        self.assertContains(response, f"↳ {method_label}")
+        detail = self.admin_http.get(
+            reverse(
+                "admin_panel:enrollment_training_progress_detail",
+                kwargs={"enrollment_id": row["enrollment"].pk},
+            )
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotContains(detail, "↳")
+
+    def test_in_person_only_ignores_drafts_and_completed_appointments(self):
+        counselor = _counselor("대면만", 1)
+        case = _case(counselor, _client_user("대면내담"), "METH-IP", total_sessions=4)
+        for number in range(1, 4):
+            _journal(case, number, counseling_method=CounselingMethod.IN_PERSON)
+        _journal(case, 4, is_draft=True, counseling_method=CounselingMethod.REMOTE)
+        Appointment.objects.create(
+            case=case,
+            counselor=counselor,
+            client=case.client,
+            scheduled_at=timezone.now(),
+            duration_minutes=50,
+            status=AppointmentStatus.COMPLETED,
+            session_number=4,
+        )
+        admin, supervisor = self._lists(1)
+        row = self._row(admin, supervisor, counselor)
+        self._assert_split(
+            row,
+            admin,
+            label="4/3시간",
+            method_label="비대면 0시간 · 대면 3시간",
+        )
+        self.assertContains(supervisor, "↳ 비대면 0시간 · 대면 3시간")
+
+    def test_remote_snapshot_beats_in_person_case(self):
+        counselor = _counselor("비대면만", 1)
+        case = _case(counselor, _client_user("비대면내담"), "METH-RM", total_sessions=5)
+        self.assertEqual(case.counseling_method, CounselingMethod.IN_PERSON)
+        for number in range(1, 3):
+            _journal(case, number, counseling_method=CounselingMethod.REMOTE)
+        admin, supervisor = self._lists(1)
+        row = self._row(admin, supervisor, counselor)
+        self._assert_split(
+            row,
+            supervisor,
+            label="5/2시간",
+            method_label="비대면 2시간 · 대면 0시간",
+        )
+
+    def test_mixed_methods_sum_to_the_existing_total(self):
+        counselor = _counselor("혼합", 1)
+        in_person = _case(
+            counselor, _client_user("혼합대면"), "METH-BOTH-IP", total_sessions=6
+        )
+        remote = _case(
+            counselor, _client_user("혼합비대면"), "METH-BOTH-RM", total_sessions=6
+        )
+        Case.objects.filter(pk=remote.pk).update(
+            counseling_method=CounselingMethod.REMOTE
+        )
+        for number in range(1, 3):
+            _journal(in_person, number, counseling_method=CounselingMethod.IN_PERSON)
+        _journal(in_person, 3, counseling_method=None)
+        for number in range(1, 4):
+            _journal(remote, number, counseling_method=CounselingMethod.REMOTE)
+        admin, supervisor = self._lists(1)
+        row = self._row(admin, supervisor, counselor)
+        self._assert_split(
+            row,
+            admin,
+            label="12/6시간",
+            method_label="비대면 3시간 · 대면 3시간",
+        )
+        self.assertContains(supervisor, "↳ 비대면 3시간 · 대면 3시간")
+
+    def test_no_recognized_sessions_show_zero_split(self):
+        empty = _counselor("실적없음", 1)
+        assigned_only = _counselor("일지없음", 1)
+        _case(assigned_only, _client_user("일지없음내담"), "METH-NONE", total_sessions=10)
+        admin, supervisor = self._lists(1)
+        empty_row = self._row(admin, supervisor, empty)
+        assigned_row = self._row(admin, supervisor, assigned_only)
+        self._assert_split(
+            empty_row,
+            admin,
+            label="0/0시간",
+            method_label="비대면 0시간 · 대면 0시간",
+        )
+        self._assert_split(
+            assigned_row,
+            supervisor,
+            label="10/0시간",
+            method_label="비대면 0시간 · 대면 0시간",
+        )
+
+    def test_cohorts_keep_their_own_method_hours(self):
+        counselor = _counselor("복기기수", 1)
+        first = TrainingEnrollment.objects.get(counselor=counselor, cohort=1)
+        first_case = _case(
+            counselor, _client_user("1기내담"), "METH-C1", total_sessions=4
+        )
+        self.assertEqual(first_case.training_enrollment, first)
+        for number in range(1, 3):
+            _journal(first_case, number, counseling_method=CounselingMethod.IN_PERSON)
+        second = TrainingEnrollment.objects.create(
+            counselor=counselor,
+            cohort=2,
+            status=TrainingEnrollmentStatus.ACTIVE,
+        )
+        second_case = _linked_case(
+            counselor, _client_user("2기내담"), "METH-C2", second
+        )
+        Case.objects.filter(pk=second_case.pk).update(
+            counseling_method=CounselingMethod.REMOTE,
+            total_sessions=4,
+            remaining_sessions=0,
+        )
+        for number in range(1, 5):
+            _journal(second_case, number, counseling_method=CounselingMethod.REMOTE)
+
+        cohort_one, sv_one = self._lists(1)
+        cohort_two, sv_two = self._lists(2)
+        first_row = self._row(cohort_one, sv_one, counselor)
+        second_row = self._row(cohort_two, sv_two, counselor)
+        self._assert_split(
+            first_row,
+            cohort_one,
+            label="4/2시간",
+            method_label="비대면 0시간 · 대면 2시간",
+        )
+        self._assert_split(
+            second_row,
+            cohort_two,
+            label="4/4시간",
+            method_label="비대면 4시간 · 대면 0시간",
+        )
+        self.assertContains(sv_one, "↳ 비대면 0시간 · 대면 2시간")
+        self.assertNotContains(sv_one, "비대면 4시간")
+        self.assertContains(sv_two, "↳ 비대면 4시간 · 대면 0시간")
+        self.assertNotContains(sv_two, "대면 2시간")
+
+    def test_missing_session_method_uses_case_method_or_stays_unknown(self):
+        legacy = _counselor("과거비대면", 1)
+        legacy_case = _case(
+            legacy, _client_user("과거내담"), "METH-LEG", total_sessions=1
+        )
+        Case.objects.filter(pk=legacy_case.pk).update(
+            counseling_method=CounselingMethod.REMOTE
+        )
+        _journal(legacy_case, 1, counseling_method=None)
+
+        unknown = _counselor("방식없음", 1)
+        unknown_case = _case(
+            unknown, _client_user("미확인내담"), "METH-UNK", total_sessions=2
+        )
+        Case.objects.filter(pk=unknown_case.pk).update(counseling_method="")
+        _journal(unknown_case, 1, counseling_method=None)
+        _journal(unknown_case, 2, counseling_method=CounselingMethod.IN_PERSON)
+
+        admin, supervisor = self._lists(1)
+        legacy_row = self._row(admin, supervisor, legacy)
+        unknown_row = self._row(admin, supervisor, unknown)
+        self._assert_split(
+            legacy_row,
+            admin,
+            label="1/1시간",
+            method_label="비대면 1시간 · 대면 0시간",
+        )
+        self.assertEqual(legacy_row["progress"]["counseling_unknown_minutes"], 0)
+        self._assert_split(
+            unknown_row,
+            supervisor,
+            label="2/2시간",
+            method_label="비대면 0시간 · 대면 1시간 · 방식 미확인 1시간",
+        )
 
 
 def _linked_case(counselor, client, case_number, enrollment):
