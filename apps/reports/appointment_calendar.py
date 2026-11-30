@@ -26,6 +26,12 @@ from apps.scheduling.zoom_account import (
 
 logger = logging.getLogger(__name__)
 
+
+def _in_person_location_label(row: dict) -> str:
+    from apps.scheduling.in_person_room_capacity import in_person_campus_label
+
+    return in_person_campus_label(row.get("in_person_campus"))
+
 DEFAULT_ZOOM_HOST_POOL = ("host_01", "host_02")
 
 HOST_COLORS: dict[str, dict[str, str]] = {
@@ -483,6 +489,7 @@ def _serialize_event_row(row: dict[str, Any]) -> dict[str, Any]:
             "case_number": row.get("case_number") or "",
             "counseling_method": method,
             "counseling_method_label": "비대면" if is_remote else "대면",
+            "location_label": "" if is_remote else _in_person_location_label(row),
             "status": status,
             "status_label": status_label,
             "is_mock": str(row.get("id", "")).startswith("mock-"),
@@ -612,6 +619,7 @@ def build_calendar_events(
                 "zoom_account_kind": account_kind,
                 "zoom_url": zoom_url,
                 "counseling_method": apt.case.counseling_method,
+                "in_person_campus": apt.in_person_campus,
                 "status": apt.status,
                 "case_number": apt.case.case_number,
             }

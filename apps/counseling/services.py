@@ -432,10 +432,12 @@ def approve_session_schedule_change_request(
         )
 
     old_scheduled_at = appointment.scheduled_at
+    campus = (schedule_request.preferred_in_person_campus or "").strip()
     try:
         appointment, zoom_warning = reschedule_confirmed_appointment(
             appointment,
             new_scheduled_at=preferred,
+            in_person_campus=campus or None,
         )
     except AppointmentServiceError as exc:
         raise AppointmentOperationError("reschedule_failed", str(exc)) from exc
@@ -1143,6 +1145,33 @@ class CaseSessionCard:
     @property
     def has_materials(self) -> bool:
         return bool(self.materials)
+
+    @property
+    def in_person_location_label(self) -> str:
+        """확정·대기 대면 예약의 캠퍼스. 비대면과 빈 예약은 표시하지 않는다."""
+        if self.counseling_method != CounselingMethod.IN_PERSON:
+            return ""
+        appointment = self.appointment
+        if appointment is None or appointment.status in (
+            AppointmentStatus.CANCELLED,
+            AppointmentStatus.NO_SHOW,
+        ):
+            return ""
+        from apps.scheduling.in_person_room_capacity import in_person_campus_label
+
+        return in_person_campus_label(appointment.in_person_campus)
+
+    @property
+    def schedule_change_location_label(self) -> str:
+        request = self.schedule_change_request
+        if request is None or self.counseling_method != CounselingMethod.IN_PERSON:
+            return ""
+        raw = (request.preferred_in_person_campus or "").strip()
+        if not raw:
+            return ""
+        from apps.scheduling.in_person_room_capacity import in_person_campus_label
+
+        return in_person_campus_label(raw)
 
     @property
     def scheduled_datetime(self):
@@ -2188,6 +2217,8 @@ def repair_orphan_session_request(
         session_number=card.session_number,
         request_message=message,
         notify=False,
+        in_person_campus=(schedule_request.preferred_in_person_campus or "").strip()
+        or None,
     )
     SessionScheduleChangeRequest.objects.filter(
         case=case,

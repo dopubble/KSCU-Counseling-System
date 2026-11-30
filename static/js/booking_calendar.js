@@ -108,6 +108,12 @@
             nameEl.textContent = clientName;
             wrap.appendChild(nameEl);
         }
+        if (props.location_label) {
+            const placeEl = document.createElement("span");
+            placeEl.className = "booking-cal-event-place";
+            placeEl.textContent = props.location_label;
+            wrap.appendChild(placeEl);
+        }
         return { domNodes: [wrap] };
     }
 
@@ -115,7 +121,7 @@
         const props = info.event.extendedProps || {};
         const timeText = formatEventTime(info.event.start);
         const clientName = (props.client_name || info.event.title || "").trim();
-        const parts = [timeText, clientName].filter(Boolean);
+        const parts = [timeText, clientName, props.location_label].filter(Boolean);
         if (parts.length) {
             info.el.setAttribute("title", parts.join(" · "));
         }
@@ -166,6 +172,7 @@
         if (config.excludeAppointmentId) {
             params.set("exclude_appointment_id", config.excludeAppointmentId);
         }
+        appendCampus(params);
         return `${config.slotsUrl}?${params.toString()}`;
     }
 
@@ -177,7 +184,35 @@
         if (config.excludeAppointmentId) {
             params.set("exclude_appointment_id", config.excludeAppointmentId);
         }
+        appendCampus(params);
         return `${availableDatesUrl}?${params.toString()}`;
+    }
+
+    function campusLabel(value) {
+        const campuses = Array.isArray(config.campuses) ? config.campuses : [];
+        const match = campuses.find((item) => item.value === value);
+        return match ? match.label : "";
+    }
+
+    function selectedCampus() {
+        const checked = document.querySelector('input[name="in_person_campus"]:checked');
+        return checked ? checked.value : config.campus || "";
+    }
+
+    function appendCampus(params) {
+        if (config.remote) return;
+        const campus = selectedCampus();
+        if (!campus) return;
+        config.campus = campus;
+        params.set("campus", campus);
+    }
+
+    function slotStateLabel(state) {
+        if (state === "room_full" && !config.remote) {
+            const label = campusLabel(config.campus);
+            if (label) return `${label} 만석`;
+        }
+        return SLOT_STATE_LABELS[state] || state;
     }
 
     function hideConfirmPanel() {
@@ -204,13 +239,17 @@
     }
 
     function formatCounselorSlotMeta(slot) {
-        const stateText = SLOT_STATE_LABELS[slot.state] || slot.state;
+        const stateText = slotStateLabel(slot.state);
         if (
             !isCounselorCalendar ||
             slot.room_remaining === undefined ||
             slot.zoom_remaining === undefined
         ) {
             return stateText;
+        }
+        if (!config.remote) {
+            const label = campusLabel(config.campus) || "대면";
+            return `${stateText} · ${label} ${slot.room_remaining}석`;
         }
         return `${stateText} · 대면 ${slot.room_remaining} / 비대면 ${slot.zoom_remaining}`;
     }
@@ -242,7 +281,9 @@
 
             const stateSpan = document.createElement("span");
             stateSpan.className = "booking-slot-state";
-            stateSpan.textContent = formatCounselorSlotMeta(slot);
+            stateSpan.textContent = isCounselorCalendar
+                ? formatCounselorSlotMeta(slot)
+                : slotStateLabel(slot.state);
 
             btn.appendChild(timeSpan);
             btn.appendChild(stateSpan);
@@ -415,6 +456,32 @@
     });
 
     calendar.render();
+
+    document.querySelectorAll('input[name="in_person_campus"]').forEach((input) => {
+        input.addEventListener("change", function () {
+            if (!input.checked || config.remote) return;
+            config.campus = input.value;
+            loadedMonthKey = "";
+            hideConfirmPanel();
+            selectedDate = null;
+            if (slotPanelTitleEl) {
+                slotPanelTitleEl.textContent = "날짜를 선택해 주세요";
+            }
+            if (slotListEl) {
+                slotListEl.innerHTML =
+                    '<div class="booking-slot-empty">달력에서 날짜를 선택하면 30분 단위 시간대가 표시됩니다.</div>';
+            }
+            refreshMonthAvailability();
+            if (calendar) {
+                calendar.getEvents().forEach((event) => {
+                    if (event.display === "background") {
+                        event.remove();
+                    }
+                });
+                calendar.render();
+            }
+        });
+    });
 
     if (durationInput) {
         durationInput.addEventListener("change", function () {

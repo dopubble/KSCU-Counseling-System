@@ -34,7 +34,9 @@ from .forms import (
 )
 from .in_person_room_capacity import (
     get_in_person_busy_intervals,
+    in_person_campus_label,
     in_person_room_capacity_limit,
+    normalize_in_person_campus,
 )
 from .models import Appointment, AppointmentStatus, CounselorAvailability
 from .remote_zoom_capacity import (
@@ -288,6 +290,13 @@ def remote_zoom_busy_intervals(request):
     )
 
 
+def _booking_campus(request, case: Case) -> str | None:
+    """대면 예약 캘린더의 캠퍼스. 비대면이거나 값이 없으면 종로로 계산하지 않는다."""
+    if case.counseling_method != CounselingMethod.IN_PERSON:
+        return None
+    return normalize_in_person_campus(request.GET.get("campus"))
+
+
 def _get_booking_case_for_user(request, case_id: str) -> Case:
     case = get_object_or_404(
         Case.objects.select_related("counselor", "client", "application"),
@@ -328,6 +337,7 @@ def booking_slots(request):
 
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
+    campus = _booking_campus(request, case)
 
     slots = build_booking_slots_for_date(
         case=case,
@@ -336,6 +346,7 @@ def booking_slots(request):
         exclude_appointment_id=exclude_id,
         require_full_duration=require_full,
         include_venue_remainings=require_full,
+        campus=campus,
     )
     return JsonResponse(
         {
@@ -343,7 +354,9 @@ def booking_slots(request):
             "counseling_method": case.counseling_method,
             "duration_minutes": duration,
             "zoom_capacity": remote_zoom_capacity_limit(),
-            "room_capacity": in_person_room_capacity_limit(),
+            "room_capacity": in_person_room_capacity_limit(campus),
+            "campus": campus or "",
+            "campus_label": in_person_campus_label(campus) if campus else "",
             "slot_interval_minutes": BOOKING_SLOT_INTERVAL_MINUTES,
             "slots": [slot.to_dict() for slot in slots],
         }
@@ -375,6 +388,7 @@ def booking_available_dates(request):
     case = _get_booking_case_for_user(request, case_id)
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
+    campus = _booking_campus(request, case)
 
     available_dates = build_available_dates_for_month(
         case=case,
@@ -382,6 +396,7 @@ def booking_available_dates(request):
         month_end=month_end,
         exclude_appointment_id=exclude_id,
         require_full_duration=require_full,
+        campus=campus,
     )
 
     return JsonResponse({"month": month_text, "available_dates": available_dates})
@@ -419,14 +434,18 @@ def in_person_busy_intervals(request):
         )
 
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
+    campus = normalize_in_person_campus(request.GET.get("campus"))
     intervals = get_in_person_busy_intervals(
         range_start,
         range_end,
         exclude_appointment_id=exclude_id,
+        campus=campus,
     )
     return JsonResponse(
         {
-            "capacity": in_person_room_capacity_limit(),
+            "capacity": in_person_room_capacity_limit(campus),
+            "campus": campus,
+            "campus_label": in_person_campus_label(campus),
             "default_duration_minutes": DEFAULT_APPOINTMENT_DURATION_MINUTES,
             "intervals": intervals,
         }

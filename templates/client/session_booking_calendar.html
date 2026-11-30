@@ -47,6 +47,7 @@
                     {% if booking_calendar_remote %}비대면 만석{% else %}대면 상담실 만석{% endif %}
                 </span>
             </div>
+            {% include "includes/booking_campus_picker.html" %}
 
             <div class="booking-calendar-layout mt-3">
                 <section class="booking-calendar-panel">
@@ -100,5 +101,5 @@
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js"></script>
-<script src="{% static 'js/booking_calendar.js' %}?v=8"></script>
+<script src="{% static 'js/booking_calendar.js' %}?v=9"></script>
 {% endblock %}

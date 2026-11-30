@@ -103,12 +103,17 @@ class InPersonRoomCapacityTests(TestCase):
         self.assertEqual(overlap_count, 2)
 
     def test_confirm_rejects_third_overlapping_in_person_appointment(self):
+        counselor_c = _create_counselor("상담사C")
+        self.assertEqual(
+            len({self.counselor_a.pk, self.counselor_b.pk, counselor_c.pk}),
+            3,
+        )
         client1 = _create_client("내담자1")
         client2 = _create_client("내담자2")
         client3 = _create_client("내담자3")
         case1 = _create_in_person_case(client1, self.counselor_a, "A")
         case2 = _create_in_person_case(client2, self.counselor_b, "B")
-        case3 = _create_in_person_case(client3, self.counselor_a, "C")
+        case3 = _create_in_person_case(client3, counselor_c, "C")
         _create_confirmed_in_person_appointment(case1, scheduled_at=self.start)
         _create_confirmed_in_person_appointment(
             case2,
@@ -127,6 +132,34 @@ class InPersonRoomCapacityTests(TestCase):
         with self.assertRaises(AppointmentServiceError) as ctx:
             confirm_appointment_with_zoom(pending, notify=False)
         self.assertEqual(str(ctx.exception), IN_PERSON_ROOM_CAPACITY_FULL_MESSAGE)
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, AppointmentStatus.PENDING)
+
+    def test_confirm_rejects_overlapping_appointment_for_same_counselor(self):
+        client1 = _create_client("중복내담자1")
+        client2 = _create_client("중복내담자2")
+        case1 = _create_in_person_case(client1, self.counselor_a, "DUP1")
+        case2 = _create_in_person_case(client2, self.counselor_a, "DUP2")
+        self.assertEqual(case1.counselor_id, case2.counselor_id)
+        _create_confirmed_in_person_appointment(case1, scheduled_at=self.start)
+
+        pending = Appointment.objects.create(
+            case=case2,
+            counselor=case2.counselor,
+            client=case2.client,
+            scheduled_at=self.start + timedelta(minutes=15),
+            duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            status=AppointmentStatus.PENDING,
+        )
+
+        with self.assertRaises(AppointmentServiceError) as ctx:
+            confirm_appointment_with_zoom(pending, notify=False)
+        self.assertEqual(
+            str(ctx.exception),
+            "해당 시간에 이미 확정된 다른 상담이 있습니다. 시간을 수정해 주세요.",
+        )
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, AppointmentStatus.PENDING)
 
     def test_remote_appointment_not_limited_by_in_person_capacity(self):
         client1 = _create_client("대면1")

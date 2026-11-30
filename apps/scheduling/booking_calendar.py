@@ -12,9 +12,15 @@ from apps.scheduling.availability import (
 from apps.scheduling.constants import (
     BOOKING_SLOT_INTERVAL_MINUTES,
     DEFAULT_APPOINTMENT_DURATION_MINUTES,
+    IN_PERSON_CAMPUS_CAPACITY,
+    IN_PERSON_CAMPUS_LABELS,
     IN_PERSON_ROOM_CAPACITY,
 )
-from apps.scheduling.in_person_room_capacity import in_person_room_capacity_limit
+from apps.scheduling.in_person_room_capacity import (
+    appointment_in_person_campus,
+    in_person_room_capacity_limit,
+    normalize_in_person_campus,
+)
 from apps.scheduling.models import Appointment
 from apps.scheduling.remote_zoom_capacity import remote_zoom_capacity_limit
 
@@ -31,6 +37,21 @@ def build_booking_calendar_context(
     is_remote = case.counseling_method == CounselingMethod.REMOTE
     duration = DEFAULT_APPOINTMENT_DURATION_MINUTES
     exclude_id = str(appointment.pk) if appointment and appointment.pk else ""
+    selected_campus = ""
+    if not is_remote:
+        selected_campus = (
+            appointment_in_person_campus(appointment)
+            if appointment is not None
+            else normalize_in_person_campus(None)
+        )
+    campuses = [
+        {
+            "value": value,
+            "label": IN_PERSON_CAMPUS_LABELS[value],
+            "capacity": IN_PERSON_CAMPUS_CAPACITY[value],
+        }
+        for value in IN_PERSON_CAMPUS_CAPACITY
+    ]
 
     slots_url = reverse("scheduling:booking_slots")
     events_url = ""
@@ -48,7 +69,9 @@ def build_booking_calendar_context(
         "booking_calendar_slots_url": slots_url,
         "booking_calendar_events_url": events_url,
         "booking_calendar_zoom_capacity": remote_zoom_capacity_limit(),
-        "booking_calendar_room_capacity": in_person_room_capacity_limit(),
+        "booking_calendar_room_capacity": in_person_room_capacity_limit(selected_campus or None),
+        "booking_calendar_campus": selected_campus,
+        "booking_calendar_campuses": campuses,
         "booking_calendar_config": {
             "role": role,
             "remote": is_remote,
@@ -59,8 +82,10 @@ def build_booking_calendar_context(
             "slotsUrl": slots_url,
             "eventsUrl": events_url,
             "zoomCapacity": remote_zoom_capacity_limit(),
-            "roomCapacity": in_person_room_capacity_limit(),
+            "roomCapacity": in_person_room_capacity_limit(selected_campus or None),
             "inPersonRoomCapacity": IN_PERSON_ROOM_CAPACITY,
+            "campus": selected_campus,
+            "campuses": campuses,
             "slotIntervalMinutes": BOOKING_SLOT_INTERVAL_MINUTES,
         },
         "counselor_blocked_dates": (

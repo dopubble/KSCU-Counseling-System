@@ -95,6 +95,7 @@ from apps.scheduling.forms import (
     AppointmentRequestForm,
     AppointmentScheduleForm,
 )
+from apps.scheduling.in_person_room_capacity import normalize_in_person_campus
 from apps.scheduling.models import Appointment, AppointmentStatus, CounselorAvailability
 from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
 from apps.scheduling.services import (
@@ -1293,6 +1294,18 @@ def client_session_material_delete(request, case_pk, session_number, material_pk
 
 
 @role_required(UserRole.CLIENT)
+def _posted_in_person_campus(request, case, *, keep_when_blank: bool = False):
+    """대면 예약 폼의 캠퍼스. 비대면은 무시하고, 빈 값은 기존 장소를 유지할 수 있다."""
+    if case.counseling_method != CounselingMethod.IN_PERSON:
+        return None
+    if "in_person_campus" not in request.POST:
+        return None if keep_when_blank else normalize_in_person_campus(None)
+    raw = (request.POST.get("in_person_campus") or "").strip()
+    if not raw and keep_when_blank:
+        return None
+    return normalize_in_person_campus(raw)
+
+
 def client_session_booking_calendar(request, case_pk, session_number):
     """회기별 예약·일정 변경 — 전체 화면 예약 캘린더."""
     case = _get_client_case(request, case_pk)
@@ -1347,6 +1360,7 @@ def client_session_booking_calendar(request, case_pk, session_number):
                 )
 
         message = (form.cleaned_data.get("message") or "").strip()
+        posted_campus = _posted_in_person_campus(request, case, keep_when_blank=True)
 
         if card.is_confirmed and card.appointment:
             SessionScheduleChangeRequest.objects.filter(
@@ -1359,6 +1373,7 @@ def client_session_booking_calendar(request, case_pk, session_number):
                 appointment=card.appointment,
                 client=request.user,
                 preferred_datetime=preferred_datetime,
+                preferred_in_person_campus=posted_campus or "",
                 message=message,
             )
             send_schedule_change_request_notification(schedule_request)
@@ -1374,6 +1389,7 @@ def client_session_booking_calendar(request, case_pk, session_number):
             session_number=session_number,
             scheduled_at=preferred_datetime,
             request_message=message,
+            in_person_campus=posted_campus,
         )
         had_pending = bool(
             card.appointment and card.appointment.status == AppointmentStatus.PENDING
@@ -1468,6 +1484,7 @@ def client_session_schedule_change(request, case_pk, session_number):
             return redirect("client:case_detail", pk=case.pk)
 
     message = (form.cleaned_data.get("message") or "").strip()
+    posted_campus = _posted_in_person_campus(request, case, keep_when_blank=True)
 
     if card.is_confirmed and card.appointment:
         SessionScheduleChangeRequest.objects.filter(
@@ -1480,6 +1497,7 @@ def client_session_schedule_change(request, case_pk, session_number):
             appointment=card.appointment,
             client=request.user,
             preferred_datetime=preferred_datetime,
+            preferred_in_person_campus=posted_campus or "",
             message=message,
         )
         send_schedule_change_request_notification(schedule_request)
@@ -1495,6 +1513,7 @@ def client_session_schedule_change(request, case_pk, session_number):
         session_number=session_number,
         scheduled_at=preferred_datetime,
         request_message=message,
+        in_person_campus=posted_campus,
     )
     had_pending = bool(
         card.appointment and card.appointment.status == AppointmentStatus.PENDING
@@ -2919,6 +2938,7 @@ def counselor_session_appointment_book(request, case_pk, session_number):
                     session_number=session_number,
                     scheduled_at=form.cleaned_data["scheduled_at"],
                     duration_minutes=form.cleaned_data["duration_minutes"],
+                    in_person_campus=_posted_in_person_campus(request, case),
                 )
                 success_msg = (
                     f"{session_number}회기 예약이 확정되었습니다. "
@@ -3014,6 +3034,9 @@ def counselor_session_appointment_reschedule(request, case_pk, session_number):
                     appointment,
                     new_scheduled_at=form.cleaned_data["scheduled_at"],
                     duration_minutes=form.cleaned_data["duration_minutes"],
+                    in_person_campus=_posted_in_person_campus(
+                        request, case, keep_when_blank=True
+                    ),
                 )
             except AppointmentServiceError as exc:
                 messages.error(request, str(exc))

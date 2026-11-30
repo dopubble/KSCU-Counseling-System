@@ -46,6 +46,7 @@
                     <span class="booking-calendar-legend-swatch"></span>상담 불가·예약 불가
                 </span>
             </div>
+            {% include "includes/booking_campus_picker.html" %}
 
             <div class="booking-calendar-layout mt-3">
                 <section class="booking-calendar-panel">
@@ -93,12 +94,12 @@
                             {% if case.counseling_method == 'REMOTE' %}
                             변경 확정 시 Zoom 회의 일시가 함께 갱신됩니다.
                             {% else %}
-                            변경 확정 시 대면 상담실 예약이 새 일시로 반영됩니다.
+                            변경 확정 시 선택한 캠퍼스의 대면 상담실 예약이 새 일시로 반영됩니다.
                             {% endif %}
                             {% elif case.counseling_method == 'REMOTE' %}
                             확정 시 Zoom 회의가 자동 생성됩니다.
                             {% else %}
-                            확정 시 대면 상담실 예약이 반영됩니다 (동시간대 최대 {{ booking_calendar_room_capacity }}건).
+                            확정 시 선택한 캠퍼스의 대면 상담실 예약이 반영됩니다. 종로는 동시간대 2건, 구로는 1건까지입니다.
                             {% endif %}
                         </p>
                     </div>
@@ -117,5 +118,5 @@
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js"></script>
-<script src="{% static 'js/booking_calendar.js' %}?v=8"></script>
+<script src="{% static 'js/booking_calendar.js' %}?v=9"></script>
 {% endblock %}

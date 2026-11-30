@@ -378,6 +378,13 @@ class SessionScheduleChangeRequest(models.Model):
         verbose_name="내담자",
     )
     preferred_datetime = models.DateTimeField("희망 일시", null=True, blank=True)
+    preferred_in_person_campus = models.CharField(
+        "변경 희망 대면 장소",
+        max_length=20,
+        blank=True,
+        default="",
+        help_text="비어 있으면 기존 예약의 캠퍼스를 유지합니다. 구로로 적힌 경우에만 장소를 바꿉니다.",
+    )
     message = models.TextField("요청 내용", blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

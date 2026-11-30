@@ -11,6 +11,9 @@
             <time class="client-session-card-date fw-bold" datetime="{{ session.scheduled_datetime|date:'c' }}">
                 {{ session.scheduled_datetime|date:"Y-m-d H:i" }}
             </time>
+            {% if session.in_person_location_label %}
+            <span class="badge text-bg-light border">{{ session.in_person_location_label }}</span>
+            {% endif %}
             {% endif %}
             {% endif %}
             {% include "includes/session_status_badge.html" %}
@@ -30,7 +33,7 @@
             {% endif %}
             <div class="session-pending-summary-row">
                 <dt>상담 일시</dt>
-                <dd class="fw-semibold">{{ session.scheduled_datetime|date:"Y-m-d H:i" }}</dd>
+                <dd class="fw-semibold">{{ session.scheduled_datetime|date:"Y-m-d H:i" }}{% if session.in_person_location_label %} · {{ session.in_person_location_label }}{% endif %}</dd>
             </div>
             <div class="session-pending-summary-row">
                 <dt>취소 사유</dt>
@@ -46,11 +49,11 @@
         <dl class="session-pending-summary-list mb-0">
             <div class="session-pending-summary-row">
                 <dt>기존 예약</dt>
-                <dd class="fw-semibold">{{ session.confirmed_appointment_datetime|date:"Y-m-d H:i" }}</dd>
+                <dd class="fw-semibold">{{ session.confirmed_appointment_datetime|date:"Y-m-d H:i" }}{% if session.in_person_location_label %} · {{ session.in_person_location_label }}{% endif %}</dd>
             </div>
             <div class="session-pending-summary-row">
                 <dt>변경 희망</dt>
-                <dd class="fw-semibold">{{ session.schedule_change_preferred_datetime|date:"Y-m-d H:i" }}</dd>
+                <dd class="fw-semibold">{{ session.schedule_change_preferred_datetime|date:"Y-m-d H:i" }}{% if session.schedule_change_location_label %} · {{ session.schedule_change_location_label }}{% endif %}</dd>
             </div>
             <div class="session-pending-summary-row">
                 <dt>요청 내용</dt>
@@ -68,7 +71,7 @@
         <dl class="session-pending-summary-list mb-0">
             <div class="session-pending-summary-row">
                 <dt>요청 일자</dt>
-                <dd class="fw-semibold">{{ session.scheduled_datetime|date:"Y-m-d H:i" }}</dd>
+                <dd class="fw-semibold">{{ session.scheduled_datetime|date:"Y-m-d H:i" }}{% if session.in_person_location_label %} · {{ session.in_person_location_label }}{% endif %}</dd>
             </div>
             <div class="session-pending-summary-row">
                 <dt>신청 사유</dt>

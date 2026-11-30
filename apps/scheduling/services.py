@@ -9,7 +9,7 @@ from apps.counseling.models import CounselingMethod
 from apps.sessions_app.models import ZoomMeeting
 
 from .forms import DEFAULT_APPOINTMENT_DURATION_MINUTES
-from .models import Appointment, AppointmentStatus
+from .models import Appointment, AppointmentStatus, InPersonCampus
 from .availability import is_counselor_slot_available, normalize_client_preferred_datetime, format_local_datetime
 from .utils import (
     ZoomAPIError,
@@ -25,7 +25,10 @@ from .utils import (
     update_zoom_meeting_participant_settings,
 )
 from .remote_zoom_capacity import ensure_remote_zoom_capacity
-from .in_person_room_capacity import ensure_in_person_room_capacity
+from .in_person_room_capacity import (
+    ensure_in_person_room_capacity,
+    normalize_in_person_campus,
+)
 from .zoom_host_lock import acquire_scheduling_locks
 from .zoom_hosts import (
     assign_host_emails_for_appointments,
@@ -42,6 +45,17 @@ from .zoom_links import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _case_is_in_person(case) -> bool:
+    return getattr(case, "counseling_method", "") == CounselingMethod.IN_PERSON
+
+
+def _stored_in_person_campus(case, raw) -> str:
+    """비대면 예약은 장소를 쓰지 않고 기본값만 둔다. 대면의 빈 값은 종로다."""
+    if not _case_is_in_person(case):
+        return InPersonCampus.JONGNO
+    return normalize_in_person_campus(raw)
 
 
 class AppointmentServiceError(Exception):
@@ -99,6 +113,7 @@ def create_appointment_request(
     session_number: int | None = None,
     request_message: str = "",
     notify: bool = True,
+    in_person_campus: str | None = None,
 ) -> Appointment:
     """내담자 예약 신청 (PENDING, Zoom 미생성). 시간(분)은 상담사 확정 시 조정."""
     if not case.counselor_id:
@@ -125,6 +140,7 @@ def create_appointment_request(
         status=AppointmentStatus.PENDING,
         session_number=session_number,
         request_message=(request_message or "").strip(),
+        in_person_campus=_stored_in_person_campus(case, in_person_campus),
     )
     if notify:
         _notify_appointment_request(appointment)
@@ -175,6 +191,7 @@ def ensure_pending_session_appointment(
     scheduled_at,
     request_message: str = "",
     notify: bool = True,
+    in_person_campus: str | None = None,
 ) -> Appointment:
     """회기별 PENDING Appointment — 없으면 생성, 있으면 일시·요청 내용 갱신."""
     _assert_case_accepts_new_appointment(case)
@@ -187,7 +204,11 @@ def ensure_pending_session_appointment(
     if pending:
         pending.scheduled_at = scheduled_at
         pending.request_message = message
-        pending.save(update_fields=["scheduled_at", "request_message", "updated_at"])
+        update_fields = ["scheduled_at", "request_message", "updated_at"]
+        if in_person_campus is not None and _case_is_in_person(case):
+            pending.in_person_campus = _stored_in_person_campus(case, in_person_campus)
+            update_fields.append("in_person_campus")
+        pending.save(update_fields=update_fields)
         if notify:
             _notify_appointment_request(pending)
         return pending
@@ -198,6 +219,7 @@ def ensure_pending_session_appointment(
         session_number=session_number,
         request_message=message,
         notify=notify,
+        in_person_campus=in_person_campus,
     )
 
 
@@ -633,6 +655,7 @@ def create_and_confirm_appointment_by_counselor(
     scheduled_at,
     duration_minutes: int | None = None,
     notify: bool = True,
+    in_person_campus: str | None = None,
 ) -> tuple[Appointment, ZoomMeeting | None]:
     """상담사가 내담자 신청 없이 회기 예약을 생성하고 바로 확정."""
     if not case.counselor_id:
@@ -680,6 +703,7 @@ def create_and_confirm_appointment_by_counselor(
         status=AppointmentStatus.PENDING,
         session_number=session_number,
         request_message="",
+        in_person_campus=_stored_in_person_campus(case, in_person_campus),
     )
     return confirm_appointment_with_zoom(appointment, notify=notify)
 
@@ -756,6 +780,7 @@ def reschedule_confirmed_appointment(
     duration_minutes: int | None = None,
     skip_availability: bool = False,
     notify_zoom_link_change: bool = True,
+    in_person_campus: str | None = None,
 ) -> tuple[Appointment, str | None]:
     """
     확정 예약 일시 변경 — 슬롯·중복 검사 후 DB 저장.
@@ -797,23 +822,38 @@ def reschedule_confirmed_appointment(
             "해당 시간에 이미 확정된 다른 상담이 있습니다. 다른 시간을 선택해 주세요."
         )
 
-    if _appointment_uses_zoom(appointment):
-        ensure_remote_zoom_capacity(
-            appointment,
-            scheduled_at=new_scheduled_at,
-            duration_minutes=duration,
-            exclude_appointment_id=appointment.pk,
-        )
-    else:
-        ensure_in_person_room_capacity(
-            appointment,
-            scheduled_at=new_scheduled_at,
-            duration_minutes=duration,
-            exclude_appointment_id=appointment.pk,
-        )
+    campus_changed = False
+    previous_campus = appointment.in_person_campus
+    if in_person_campus is not None and not _appointment_uses_zoom(appointment):
+        stored_campus = _stored_in_person_campus(appointment.case, in_person_campus)
+        if appointment.in_person_campus != stored_campus:
+            appointment.in_person_campus = stored_campus
+            campus_changed = True
+
+    try:
+        if _appointment_uses_zoom(appointment):
+            ensure_remote_zoom_capacity(
+                appointment,
+                scheduled_at=new_scheduled_at,
+                duration_minutes=duration,
+                exclude_appointment_id=appointment.pk,
+            )
+        else:
+            ensure_in_person_room_capacity(
+                appointment,
+                scheduled_at=new_scheduled_at,
+                duration_minutes=duration,
+                exclude_appointment_id=appointment.pk,
+            )
+    except Exception:
+        if campus_changed:
+            appointment.in_person_campus = previous_campus
+        raise
 
     appointment.scheduled_at = new_scheduled_at
     update_fields = ["scheduled_at", "updated_at"]
+    if campus_changed:
+        update_fields.append("in_person_campus")
     if appointment.duration_minutes != duration:
         appointment.duration_minutes = duration
         update_fields.append("duration_minutes")

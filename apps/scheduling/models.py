@@ -4,7 +4,16 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
+from apps.scheduling.constants import (
+    DEFAULT_APPOINTMENT_DURATION_MINUTES,
+    IN_PERSON_CAMPUS_GURO,
+    IN_PERSON_CAMPUS_JONGNO,
+)
+
+
+class InPersonCampus(models.TextChoices):
+    JONGNO = IN_PERSON_CAMPUS_JONGNO, "종로캠퍼스"
+    GURO = IN_PERSON_CAMPUS_GURO, "구로캠퍼스"
 
 
 class AppointmentStatus(models.TextChoices):
@@ -240,6 +249,14 @@ class Appointment(models.Model):
         "예약 요청 내용",
         blank=True,
         help_text="회기별 예약·일정 변경 요청 시 내담자가 입력한 내용",
+    )
+    in_person_campus = models.CharField(
+        "대면 상담 장소",
+        max_length=20,
+        choices=InPersonCampus.choices,
+        default=InPersonCampus.JONGNO,
+        blank=True,
+        help_text="대면 예약의 캠퍼스. 비어 있으면 종로캠퍼스입니다. 비대면 예약에는 사용하지 않습니다.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
