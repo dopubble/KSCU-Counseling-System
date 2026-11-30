@@ -32,6 +32,31 @@ def _in_person_location_label(row: dict) -> str:
 
     return in_person_campus_label(row.get("in_person_campus"))
 
+
+def admin_calendar_campus_short(raw) -> str:
+    """관리자 캘린더 제목용. 구로만 구로이고, 빈 값과 종로는 종로다."""
+    from apps.scheduling.constants import IN_PERSON_CAMPUS_GURO
+    from apps.scheduling.in_person_room_capacity import normalize_in_person_campus
+
+    if normalize_in_person_campus(raw) == IN_PERSON_CAMPUS_GURO:
+        return "구로"
+    return "종로"
+
+
+def admin_calendar_event_title(
+    client_name: str,
+    session_number,
+    *,
+    is_remote: bool,
+    campus=None,
+    include_campus: bool = False,
+) -> str:
+    """기존 제목 `이름 (N회차)`을 유지하고, 관리자 대면 일정에만 `/종로` 또는 `/구로`를 붙인다."""
+    session_label = f"{session_number}회차" if session_number else "회차 미지정"
+    if include_campus and not is_remote:
+        session_label = f"{session_label}/{admin_calendar_campus_short(campus)}"
+    return f"{client_name or '내담자'} ({session_label})"
+
 DEFAULT_ZOOM_HOST_POOL = ("host_01", "host_02")
 
 HOST_COLORS: dict[str, dict[str, str]] = {
@@ -429,7 +454,7 @@ def get_mock_calendar_events(*, base_date: datetime | None = None) -> list[dict[
         },
         {
             "id": "mock-3",
-            "title": "박내담 (2회차)",
+            "title": "박내담 (2회차/종로)",
             "start": (day + timedelta(days=1, hours=11)).isoformat(),
             "end": (day + timedelta(days=1, hours=11, minutes=50)).isoformat(),
             "counselor": "정상담",
@@ -507,6 +532,7 @@ def build_calendar_events(
     start: datetime | None = None,
     end: datetime | None = None,
     counselor_id=None,
+    include_campus_in_title: bool = False,
 ) -> list[dict[str, Any]]:
     """확정·완료 예약을 FullCalendar 이벤트 JSON으로 변환."""
     query_start, query_end = _db_query_bounds(start, end)
@@ -573,7 +599,6 @@ def build_calendar_events(
                 zoom_url = resolve_appointment_zoom_join_url(apt, apt.case).strip()
 
             session_no = apt.session_number
-            session_label = f"{session_no}회차" if session_no else "회차 미지정"
             client_name = apt.client.name or "내담자"
             client_phone = (apt.client.phone or "").strip()
             counselor_name = apt.counselor.name or "상담사"
@@ -605,7 +630,13 @@ def build_calendar_events(
 
             row = {
                 "id": str(apt.id),
-                "title": f"{client_name} ({session_label})",
+                "title": admin_calendar_event_title(
+                    client_name,
+                    session_no,
+                    is_remote=is_remote,
+                    campus=apt.in_person_campus,
+                    include_campus=include_campus_in_title,
+                ),
                 "start": interval.start.isoformat(),
                 "end": interval.end.isoformat(),
                 "counselor": counselor_name,

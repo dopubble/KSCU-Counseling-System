@@ -16,6 +16,7 @@ from apps.counseling.models import (
 from apps.reports.appointment_calendar import (
     GCAL_HOST_COLORS,
     GCAL_HOST_COLORS_CURRENT,
+    GCAL_IN_PERSON_COLORS,
     HOST_COLORS,
     REMOTE_NO_ZOOM_COLORS,
     assign_zoom_hosts,
@@ -36,7 +37,7 @@ from apps.scheduling.zoom_account import (
 )
 from apps.sessions_app.models import ZoomMeeting
 from apps.scheduling.zoom_hosts import host_id_for_email
-from apps.scheduling.models import Appointment, AppointmentStatus
+from apps.scheduling.models import Appointment, AppointmentStatus, InPersonCampus
 
 
 class AppointmentCalendarTests(TestCase):
@@ -619,3 +620,137 @@ class ZoomAccountCalendarColorTests(TestCase):
         apt.zoom_meeting.refresh_from_db()
         self.assertEqual(apt.zoom_meeting.zoom_account_id, "")
         self.assertEqual(apt.zoom_meeting.zoom_meeting_id, "mid-noshift")
+
+
+class AdminCalendarCampusTitleTests(TestCase):
+    """관리자 캘린더 제목에만 대면 캠퍼스를 붙인다."""
+
+    def setUp(self):
+        self.client_user = User.objects.create_user(
+            email="cal-campus-client@example.com",
+            password="pass",
+            name="김정옥",
+            role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE,
+        )
+        self.counselor = User.objects.create_user(
+            email="cal-campus-counselor@example.com",
+            password="pass",
+            name="박상담",
+            role=UserRole.COUNSELOR,
+            status=UserStatus.ACTIVE,
+        )
+        self.when = timezone.make_aware(datetime(2026, 8, 3, 14, 0))
+        self.day_start = parse_calendar_bound("2026-08-03T00:00:00+09:00")
+        self.day_end = parse_calendar_bound("2026-08-04T00:00:00+09:00")
+
+    def _case(self, label, method):
+        application = CounselingApplication.objects.create(
+            client=self.client_user,
+            counseling_types=["개인상담"],
+            reason=label,
+            counseling_method=method,
+            status=ApplicationStatus.IN_PROGRESS,
+        )
+        return Case.objects.create(
+            application=application,
+            client=self.client_user,
+            counselor=self.counselor,
+            case_number=f"CASE-CAL-{label}",
+            status=CaseStatus.ACTIVE,
+            counseling_method=method,
+        )
+
+    def _event(self, *, method, campus="", session_number=2, when=None):
+        case = self._case(f"{method}-{campus or 'blank'}-{session_number}-{when}", method)
+        appointment = Appointment.objects.create(
+            case=case,
+            counselor=self.counselor,
+            client=self.client_user,
+            scheduled_at=when or self.when,
+            duration_minutes=50,
+            status=AppointmentStatus.CONFIRMED,
+            session_number=session_number,
+            confirmed_at=timezone.now(),
+            in_person_campus=campus,
+        )
+        events = build_calendar_events(
+            start=self.day_start,
+            end=self.day_end,
+            include_campus_in_title=True,
+        )
+        return appointment, next(item for item in events if item["id"] == str(appointment.pk))
+
+    def test_jongno_guro_remote_and_blank_titles(self):
+        _apt, jongno = self._event(method=CounselingMethod.IN_PERSON, campus=InPersonCampus.JONGNO)
+        self.assertEqual(jongno["title"], "김정옥 (2회차/종로)")
+        self.assertEqual(jongno["extendedProps"]["counselor_name"], "박상담")
+        self.assertEqual(jongno["extendedProps"]["session_number"], 2)
+        self.assertEqual(jongno["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])
+
+        _apt, guro = self._event(
+            method=CounselingMethod.IN_PERSON,
+            campus=InPersonCampus.GURO,
+            when=self.when + timedelta(hours=1),
+        )
+        self.assertEqual(guro["title"], "김정옥 (2회차/구로)")
+        self.assertEqual(guro["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])
+
+        _apt, blank = self._event(
+            method=CounselingMethod.IN_PERSON,
+            campus="",
+            when=self.when + timedelta(hours=2),
+        )
+        self.assertEqual(blank["title"], "김정옥 (2회차/종로)")
+
+        _apt, remote = self._event(
+            method=CounselingMethod.REMOTE,
+            campus=InPersonCampus.GURO,
+            when=self.when + timedelta(hours=3),
+        )
+        self.assertEqual(remote["title"], "김정옥 (2회차)")
+        self.assertNotIn("/구로", remote["title"])
+        self.assertNotIn("/종로", remote["title"])
+
+    def test_campus_change_updates_admin_title_only(self):
+        appointment, before = self._event(
+            method=CounselingMethod.IN_PERSON,
+            campus=InPersonCampus.JONGNO,
+        )
+        self.assertEqual(before["title"], "김정옥 (2회차/종로)")
+
+        counselor_events = build_calendar_events(
+            start=self.day_start,
+            end=self.day_end,
+            counselor_id=self.counselor.pk,
+        )
+        counselor_title = next(
+            item["title"] for item in counselor_events if item["id"] == str(appointment.pk)
+        )
+        self.assertEqual(counselor_title, "김정옥 (2회차)")
+
+        appointment.in_person_campus = InPersonCampus.GURO
+        appointment.save(update_fields=["in_person_campus", "updated_at"])
+        events = build_calendar_events(
+            start=self.day_start,
+            end=self.day_end,
+            include_campus_in_title=True,
+        )
+        after = next(item for item in events if item["id"] == str(appointment.pk))
+        self.assertEqual(after["title"], "김정옥 (2회차/구로)")
+        self.assertEqual(after["start"], before["start"])
+        self.assertEqual(after["extendedProps"]["counselor_name"], "박상담")
+        self.assertEqual(after["extendedProps"]["session_number"], 2)
+        self.assertEqual(after["backgroundColor"], before["backgroundColor"])
+
+    def test_mock_in_person_title_includes_jongno(self):
+        events = get_mock_calendar_events()
+        in_person = next(
+            item for item in events if item["extendedProps"]["counseling_method"] == CounselingMethod.IN_PERSON
+        )
+        remote = next(
+            item for item in events if item["extendedProps"]["counseling_method"] == CounselingMethod.REMOTE
+        )
+        self.assertEqual(in_person["title"], "박내담 (2회차/종로)")
+        self.assertEqual(remote["title"], "김내담 (3회차)")
+        self.assertEqual(in_person["backgroundColor"], GCAL_IN_PERSON_COLORS["bg"])

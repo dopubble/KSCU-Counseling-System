@@ -472,7 +472,11 @@ def appointment_calendar_events(request):
         return JsonResponse({"events": get_mock_calendar_events()})
 
     start, end = _parse_calendar_range(request)
-    events = build_calendar_events(start=start, end=end)
+    events = build_calendar_events(
+        start=start,
+        end=end,
+        include_campus_in_title=True,
+    )
     return JsonResponse({"events": events})
 
 
