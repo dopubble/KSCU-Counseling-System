@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.accounts.models import ClientProfile, CounselorProfile, User, UserRole, UserStatus
 from apps.documents.models import SessionMaterial
+from apps.scheduling.constants import IN_PERSON_CAMPUS_GURO, IN_PERSON_CAMPUS_JONGNO
 from apps.scheduling.models import Appointment, AppointmentStatus
 from apps.scheduling.services import create_appointment_request
 from apps.sessions_app.models import CounselingJournal, InitialCounselingRecord, TerminationCounselingRecord
@@ -40,6 +41,7 @@ from .models import (
     CaseTerminationType,
     CounselingApplication,
     CounselingMethod,
+    SessionCampusException,
     SessionScheduleChangeRequest,
 )
 
@@ -294,6 +296,17 @@ def _restore_cancel_request_effects(case: Case, appointment: Appointment) -> Non
             case.save(update_fields=["day_of_cancel_count"])
 
 
+def _ensure_in_person_restore_capacity(appointment: Appointment) -> None:
+    """취소 대기를 확정으로 되돌리기 전에 대면 정원을 다시 검사한다."""
+    from apps.scheduling.in_person_room_capacity import ensure_in_person_room_capacity
+    from apps.scheduling.services import AppointmentServiceError
+
+    try:
+        ensure_in_person_room_capacity(appointment)
+    except AppointmentServiceError as exc:
+        raise AppointmentOperationError("room_full", str(exc)) from exc
+
+
 @transaction.atomic
 def withdraw_appointment_cancel_request(appointment: Appointment) -> Appointment:
     """내담자 취소 요청(CANCEL_PENDING) 철회 — 예약 확정으로 복원."""
@@ -301,6 +314,7 @@ def withdraw_appointment_cancel_request(appointment: Appointment) -> Appointment
     if appointment.status != AppointmentStatus.CANCEL_PENDING:
         raise ValueError("not_cancel_pending")
 
+    _ensure_in_person_restore_capacity(appointment)
     case = Case.objects.select_for_update().get(pk=appointment.case_id)
     _restore_cancel_request_effects(case, appointment)
 
@@ -387,6 +401,7 @@ def reject_appointment_cancel_request(appointment: Appointment, *, reason: str) 
     if not reason:
         raise AppointmentOperationError("reject_reason_required", "반려 사유를 입력해 주세요.")
 
+    _ensure_in_person_restore_capacity(appointment)
     case = Case.objects.select_for_update().get(pk=appointment.case_id)
     _restore_cancel_request_effects(case, appointment)
 
@@ -432,12 +447,10 @@ def approve_session_schedule_change_request(
         )
 
     old_scheduled_at = appointment.scheduled_at
-    campus = (schedule_request.preferred_in_person_campus or "").strip()
     try:
         appointment, zoom_warning = reschedule_confirmed_appointment(
             appointment,
             new_scheduled_at=preferred,
-            in_person_campus=campus or None,
         )
     except AppointmentServiceError as exc:
         raise AppointmentOperationError("reschedule_failed", str(exc)) from exc
@@ -756,6 +769,194 @@ def resolve_assigned_case_method(
     return counseling_method_for_application(application)
 
 
+def default_campus_for_new_case(method: str, campus: str | None = None) -> str:
+    """새 대면 사례의 기본 장소. 지정하지 않으면 종로입니다.
+
+    비대면은 빈 값입니다. 예약 화면은 이 값을 아직 사용하지 않습니다.
+    """
+    if method != CounselingMethod.IN_PERSON:
+        return ""
+    value = (campus or "").strip()
+    if value in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
+        return value
+    return IN_PERSON_CAMPUS_JONGNO
+
+
+def update_case_default_in_person_campus(case: Case, campus: str | None) -> Case:
+    """사례의 이후 예약용 기본 장소만 저장한다. 기존 예약은 수정하지 않는다."""
+    if case.counseling_method != CounselingMethod.IN_PERSON:
+        raise ValueError("비대면 사례에는 기본 상담 장소를 지정하지 않습니다.")
+    value = (campus or "").strip()
+    if value not in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
+        raise ValueError("기본 상담 장소를 선택해 주세요.")
+    if case.default_in_person_campus != value:
+        case.default_in_person_campus = value
+        case.save(update_fields=["default_in_person_campus"])
+    return case
+
+
+_MUTABLE_SESSION_CAMPUS_STATUSES = frozenset(
+    {
+        AppointmentStatus.PENDING,
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.SCHEDULED,
+    }
+)
+_FROZEN_SESSION_CAMPUS_STATUSES = frozenset(
+    {
+        AppointmentStatus.COMPLETED,
+        AppointmentStatus.NO_SHOW,
+        AppointmentStatus.CANCEL_PENDING,
+    }
+)
+
+
+def _preferred_session_appointment(appointments):
+    """같은 회기의 예약 중 장소를 보여줄 한 건. 진행 중인 예약을 완료 기록보다 우선한다."""
+    chosen = None
+    for appointment in appointments:
+        if chosen is None:
+            chosen = appointment
+            continue
+        chosen_open = chosen.status in _MUTABLE_SESSION_CAMPUS_STATUSES
+        appointment_open = appointment.status in _MUTABLE_SESSION_CAMPUS_STATUSES
+        if appointment_open and not chosen_open:
+            chosen = appointment
+        elif appointment_open == chosen_open and appointment.created_at >= chosen.created_at:
+            chosen = appointment
+    return chosen
+
+
+def describe_session_campuses(case: Case) -> list[dict]:
+    """관리자 화면용 회기별 장소. 예약이 있으면 저장된 장소, 없으면 예정 장소다."""
+    from apps.scheduling.in_person_room_capacity import (
+        appointment_in_person_campus,
+        campus_for_new_in_person_booking,
+        in_person_campus_label,
+    )
+
+    default_campus = campus_for_new_in_person_booking(case)
+    exceptions = {
+        row.session_number: row.in_person_campus
+        for row in case.session_campus_exceptions.all()
+    }
+    grouped: dict[int, list] = {}
+    for appointment in Appointment.objects.filter(case=case).exclude(
+        status=AppointmentStatus.CANCELLED
+    ):
+        if not appointment.session_number:
+            continue
+        grouped.setdefault(appointment.session_number, []).append(appointment)
+
+    rows = []
+    for number in range(1, (case.total_sessions or 0) + 1):
+        appointment = _preferred_session_appointment(grouped.get(number, []))
+        exception = exceptions.get(number) or ""
+        frozen = (
+            appointment is not None
+            and appointment.status in _FROZEN_SESSION_CAMPUS_STATUSES
+        )
+        if appointment is not None:
+            selected = appointment_in_person_campus(appointment)
+            place_kind = "실제"
+            status_label = appointment.get_status_display()
+        else:
+            selected = exception or default_campus
+            if selected not in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
+                selected = default_campus
+            place_kind = "예정"
+            status_label = "예약 없음"
+        rows.append(
+            {
+                "session_number": number,
+                "place_kind": place_kind,
+                "place_label": in_person_campus_label(selected),
+                "selected": selected,
+                "is_exception": selected != default_campus or (
+                    exception not in ("", default_campus)
+                ),
+                "status_label": status_label,
+                "editable": not frozen,
+                "locked_reason": (
+                    "완료되었거나 취소 대기 중인 예약은 장소를 바꾸지 않습니다."
+                    if frozen
+                    else ""
+                ),
+                "default_label": in_person_campus_label(default_campus),
+            }
+        )
+    return rows
+
+
+@transaction.atomic
+def set_session_in_person_campus(
+    case: Case,
+    session_number,
+    campus: str | None = None,
+    *,
+    clear: bool = False,
+) -> tuple[Appointment | None, bool]:
+    """한 회기의 장소만 바꾼다.
+
+    예약이 없으면 예외 장소만 저장한다.
+    대기·확정 예약은 상태를 유지한 채 장소만 바꾸고 정원을 검사한다.
+    반환값의 두 번째는 예약 장소가 실제로 바뀌었는지다.
+    """
+    from apps.scheduling.in_person_room_capacity import (
+        appointment_in_person_campus,
+        campus_for_new_in_person_booking,
+        ensure_in_person_room_capacity,
+    )
+    from apps.scheduling.services import AppointmentServiceError
+
+    if case.counseling_method != CounselingMethod.IN_PERSON:
+        raise ValueError("대면 사례만 회기 장소를 지정할 수 있습니다.")
+    try:
+        number = int(session_number)
+    except (TypeError, ValueError):
+        raise ValueError("회기를 확인해 주세요.") from None
+    if number < 1 or number > (case.total_sessions or 0):
+        raise ValueError("해당 사례의 회기 범위 안에서만 장소를 지정할 수 있습니다.")
+
+    default_campus = campus_for_new_in_person_booking(case)
+    if clear:
+        target = default_campus
+    else:
+        target = (campus or "").strip()
+        if target not in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
+            raise ValueError("상담 장소를 선택해 주세요.")
+
+    appointment = (
+        Appointment.objects.select_for_update()
+        .filter(case=case, session_number=number)
+        .exclude(status=AppointmentStatus.CANCELLED)
+        .order_by("created_at")
+    )
+    appointment = _preferred_session_appointment(list(appointment))
+    if appointment is not None and appointment.status in _FROZEN_SESSION_CAMPUS_STATUSES:
+        raise ValueError("완료되었거나 취소 대기 중인 예약의 장소는 변경하지 않습니다.")
+
+    changed = False
+    if appointment is not None and appointment_in_person_campus(appointment) != target:
+        appointment.in_person_campus = target
+        try:
+            ensure_in_person_room_capacity(appointment)
+        except AppointmentServiceError:
+            raise
+        appointment.save(update_fields=["in_person_campus", "updated_at"])
+        changed = True
+
+    if target == default_campus:
+        SessionCampusException.objects.filter(case=case, session_number=number).delete()
+    else:
+        SessionCampusException.objects.update_or_create(
+            case=case,
+            session_number=number,
+            defaults={"in_person_campus": target},
+        )
+    return appointment, changed
+
+
 def sync_case_counseling_method_from_application(application: CounselingApplication) -> None:
     """신청서 상담 방식을 연결된 사례에 반영."""
     try:
@@ -775,6 +976,7 @@ def assign_counselor(
     *,
     total_sessions: int = 10,
     assigned_method: str | None = None,
+    default_in_person_campus: str | None = None,
     training_enrollment=None,
 ) -> Case:
     """
@@ -810,6 +1012,7 @@ def assign_counselor(
     application.status = ApplicationStatus.IN_PROGRESS
     application.save(update_fields=["status", "updated_at"])
 
+    counseling_method = resolve_assigned_case_method(application, assigned_method)
     case, created = Case.objects.get_or_create(
         application=application,
         defaults={
@@ -819,9 +1022,10 @@ def assign_counselor(
             "status": CaseStatus.ACTIVE,
             "total_sessions": total_sessions,
             "remaining_sessions": total_sessions,
-            "counseling_method": resolve_assigned_case_method(
-                application,
-                assigned_method,
+            "counseling_method": counseling_method,
+            "default_in_person_campus": default_campus_for_new_case(
+                counseling_method,
+                default_in_person_campus,
             ),
         },
     )
@@ -2217,8 +2421,6 @@ def repair_orphan_session_request(
         session_number=card.session_number,
         request_message=message,
         notify=False,
-        in_person_campus=(schedule_request.preferred_in_person_campus or "").strip()
-        or None,
     )
     SessionScheduleChangeRequest.objects.filter(
         case=case,

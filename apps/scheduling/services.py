@@ -26,6 +26,7 @@ from .utils import (
 )
 from .remote_zoom_capacity import ensure_remote_zoom_capacity
 from .in_person_room_capacity import (
+    campus_for_new_in_person_booking,
     ensure_in_person_room_capacity,
     normalize_in_person_campus,
 )
@@ -56,6 +57,16 @@ def _stored_in_person_campus(case, raw) -> str:
     if not _case_is_in_person(case):
         return InPersonCampus.JONGNO
     return normalize_in_person_campus(raw)
+
+
+def _campus_for_new_appointment(case, session_number=None) -> str:
+    """신규 예약에 저장할 장소.
+
+    대면은 회기 예외 장소, 없으면 사례 기본 장소다. 요청값은 쓰지 않는다.
+    """
+    if not _case_is_in_person(case):
+        return InPersonCampus.JONGNO
+    return campus_for_new_in_person_booking(case, session_number)
 
 
 class AppointmentServiceError(Exception):
@@ -115,7 +126,11 @@ def create_appointment_request(
     notify: bool = True,
     in_person_campus: str | None = None,
 ) -> Appointment:
-    """내담자 예약 신청 (PENDING, Zoom 미생성). 시간(분)은 상담사 확정 시 조정."""
+    """내담자 예약 신청 (PENDING, Zoom 미생성). 시간(분)은 상담사 확정 시 조정.
+
+    대면 장소는 요청값이 아니라 회기 예외 또는 사례 기본 장소다.
+    """
+    del in_person_campus
     if not case.counselor_id:
         raise AppointmentServiceError("담당 상담사가 배정되지 않아 예약 신청을 할 수 없습니다.")
     _assert_case_accepts_new_appointment(case)
@@ -131,7 +146,7 @@ def create_appointment_request(
     if not available:
         raise AppointmentServiceError(message)
 
-    appointment = Appointment.objects.create(
+    appointment = Appointment(
         case=case,
         counselor=case.counselor,
         client=client,
@@ -140,8 +155,11 @@ def create_appointment_request(
         status=AppointmentStatus.PENDING,
         session_number=session_number,
         request_message=(request_message or "").strip(),
-        in_person_campus=_stored_in_person_campus(case, in_person_campus),
+        in_person_campus=_campus_for_new_appointment(case, session_number),
     )
+    if _case_is_in_person(case):
+        ensure_in_person_room_capacity(appointment)
+    appointment.save()
     if notify:
         _notify_appointment_request(appointment)
     return appointment
@@ -193,7 +211,11 @@ def ensure_pending_session_appointment(
     notify: bool = True,
     in_person_campus: str | None = None,
 ) -> Appointment:
-    """회기별 PENDING Appointment — 없으면 생성, 있으면 일시·요청 내용 갱신."""
+    """회기별 PENDING Appointment — 없으면 생성, 있으면 일시·요청 내용 갱신.
+
+    이미 있는 대기 예약의 장소는 바꾸지 않는다.
+    """
+    del in_person_campus
     _assert_case_accepts_new_appointment(case)
     message = (request_message or "").strip()
     pending = Appointment.objects.filter(
@@ -204,11 +226,9 @@ def ensure_pending_session_appointment(
     if pending:
         pending.scheduled_at = scheduled_at
         pending.request_message = message
-        update_fields = ["scheduled_at", "request_message", "updated_at"]
-        if in_person_campus is not None and _case_is_in_person(case):
-            pending.in_person_campus = _stored_in_person_campus(case, in_person_campus)
-            update_fields.append("in_person_campus")
-        pending.save(update_fields=update_fields)
+        if _case_is_in_person(case):
+            ensure_in_person_room_capacity(pending)
+        pending.save(update_fields=["scheduled_at", "request_message", "updated_at"])
         if notify:
             _notify_appointment_request(pending)
         return pending
@@ -219,7 +239,6 @@ def ensure_pending_session_appointment(
         session_number=session_number,
         request_message=message,
         notify=notify,
-        in_person_campus=in_person_campus,
     )
 
 
@@ -657,7 +676,11 @@ def create_and_confirm_appointment_by_counselor(
     notify: bool = True,
     in_person_campus: str | None = None,
 ) -> tuple[Appointment, ZoomMeeting | None]:
-    """상담사가 내담자 신청 없이 회기 예약을 생성하고 바로 확정."""
+    """상담사가 내담자 신청 없이 회기 예약을 생성하고 바로 확정.
+
+    대면 장소는 요청값이 아니라 회기 예외 또는 사례 기본 장소다.
+    """
+    del in_person_campus
     if not case.counselor_id:
         raise AppointmentServiceError("담당 상담사가 배정되지 않았습니다.")
     _assert_case_accepts_new_appointment(case)
@@ -703,7 +726,7 @@ def create_and_confirm_appointment_by_counselor(
         status=AppointmentStatus.PENDING,
         session_number=session_number,
         request_message="",
-        in_person_campus=_stored_in_person_campus(case, in_person_campus),
+        in_person_campus=_campus_for_new_appointment(case, session_number),
     )
     return confirm_appointment_with_zoom(appointment, notify=notify)
 

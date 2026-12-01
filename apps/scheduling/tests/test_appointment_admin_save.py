@@ -323,6 +323,52 @@ class AppointmentAdminSaveModelTests(TestCase):
         self.assertTrue(ZoomMeeting.objects.filter(appointment=appointment).exists())
         mock_create_zoom_api.assert_called_once()
 
+    @patch("apps.scheduling.services.create_zoom_meeting")
+    @patch("apps.scheduling.services.get_zoom_meeting")
+    @patch("apps.scheduling.services.update_zoom_meeting_participant_settings")
+    def test_stale_case_cache_still_creates_zoom_when_db_remote(
+        self,
+        _mock_patch_settings,
+        mock_get_zoom,
+        mock_create_zoom_api,
+    ):
+        """DB는 REMOTE인데 obj.case 캐시가 IN_PERSON이어도 Zoom이 생성되어야 함."""
+        self.case.counseling_method = CounselingMethod.IN_PERSON
+        self.case.save(update_fields=["counseling_method"])
+        appointment = Appointment.objects.create(
+            case=self.case,
+            counselor=self.counselor,
+            client=self.client_user,
+            scheduled_at=self.scheduled_at,
+            duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            status=AppointmentStatus.CONFIRMED,
+            session_number=9,
+        )
+        Case.objects.filter(pk=self.case.pk).update(
+            counseling_method=CounselingMethod.REMOTE
+        )
+        # 폼 인스턴스는 여전히 대면 Case 객체를 들고 있음
+        self.assertEqual(appointment.case.counseling_method, CounselingMethod.IN_PERSON)
+
+        mock_create_zoom_api.return_value = {
+            "id": "555",
+            "join_url": "https://zoom.us/j/555",
+            "start_url": "",
+            "password": "",
+        }
+        mock_get_zoom.return_value = mock_create_zoom_api.return_value
+
+        form = _DummyForm()
+        form.initial = {"status": AppointmentStatus.CONFIRMED}
+        obj = self._edited_copy(appointment, status=AppointmentStatus.CONFIRMED)
+        self.appointment_admin.save_model(self.request, obj, form, change=True)
+
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.status, AppointmentStatus.CONFIRMED)
+        self.assertIsNotNone(appointment.confirmed_at)
+        self.assertTrue(ZoomMeeting.objects.filter(appointment=appointment).exists())
+        mock_create_zoom_api.assert_called_once()
+
     @patch("apps.scheduling.admin.confirm_appointment_with_zoom")
     def test_already_confirmed_with_zoom_does_not_reconfirm(self, mock_confirm):
         appointment = Appointment.objects.create(

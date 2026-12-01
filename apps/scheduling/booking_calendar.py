@@ -17,9 +17,8 @@ from apps.scheduling.constants import (
     IN_PERSON_ROOM_CAPACITY,
 )
 from apps.scheduling.in_person_room_capacity import (
-    appointment_in_person_campus,
+    campus_for_booking,
     in_person_room_capacity_limit,
-    normalize_in_person_campus,
 )
 from apps.scheduling.models import Appointment
 from apps.scheduling.remote_zoom_capacity import remote_zoom_capacity_limit
@@ -37,13 +36,7 @@ def build_booking_calendar_context(
     is_remote = case.counseling_method == CounselingMethod.REMOTE
     duration = DEFAULT_APPOINTMENT_DURATION_MINUTES
     exclude_id = str(appointment.pk) if appointment and appointment.pk else ""
-    selected_campus = ""
-    if not is_remote:
-        selected_campus = (
-            appointment_in_person_campus(appointment)
-            if appointment is not None
-            else normalize_in_person_campus(None)
-        )
+    selected_campus = campus_for_booking(case, appointment, session_number) or ""
     campuses = [
         {
             "value": value,

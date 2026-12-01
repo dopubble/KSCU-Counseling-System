@@ -262,7 +262,9 @@ class InPersonCampusCapacityTests(TestCase):
             preferred_in_person_campus=IN_PERSON_CAMPUS_GURO,
         )
         switched, _old, _warning = approve_session_schedule_change_request(second)
-        self.assertEqual(switched.in_person_campus, InPersonCampus.GURO)
+        self.assertEqual(switched.in_person_campus, "")
+        self.assertNotEqual(switched.in_person_campus, InPersonCampus.GURO)
+        self.assertEqual(switched.scheduled_at, guro_time)
 
 
 class InPersonCampusDisplayTests(TestCase):
@@ -311,6 +313,7 @@ class InPersonCampusDisplayTests(TestCase):
         self.assertIn('value="JONGNO"', html)
         self.assertIn('value="GURO"', html)
         self.assertIn("checked", html)
+        self.assertIn("disabled", html)
 
         remote = _case(_user("비대면내담자", UserRole.CLIENT), self.counselor, "PICK-R", CounselingMethod.REMOTE)
         remote_html = render_to_string(
@@ -368,33 +371,29 @@ class InPersonCampusSlotApiTests(TestCase):
             case = _case(client, counselor, f"FILL-{campus}-{idx}")
             _appointment(case, self.slot_start, campus=campus)
 
-    def test_guro_slot_stays_open_when_jongno_is_full(self):
+    def test_assigned_campus_decides_the_slot_even_if_the_query_asks_for_the_other(self):
         self._fill(InPersonCampus.JONGNO, 2)
         self.http.force_login(self.client_user)
         url = reverse("scheduling:booking_slots")
-        jongno = self.http.get(
+        forged = self.http.get(
+            url,
+            {"case_id": str(self.case.pk), "date": self.on_date.isoformat(), "campus": "GURO"},
+        ).json()
+        self.assertEqual(forged["campus"], "JONGNO")
+        self.assertEqual(forged["room_capacity"], 2)
+        full_slot = next(slot for slot in forged["slots"] if "T14:00" in slot["start"])
+        self.assertEqual(full_slot["state"], "room_full")
+        self.assertEqual(full_slot["room_remainings"]["JONGNO"], 0)
+        self.assertEqual(full_slot["room_remainings"]["GURO"], 1)
+
+        self.case.default_in_person_campus = IN_PERSON_CAMPUS_GURO
+        self.case.save(update_fields=["default_in_person_campus"])
+        guro = self.http.get(
             url,
             {"case_id": str(self.case.pk), "date": self.on_date.isoformat(), "campus": "JONGNO"},
         ).json()
-        guro = self.http.get(
-            url,
-            {"case_id": str(self.case.pk), "date": self.on_date.isoformat(), "campus": "GURO"},
-        ).json()
-        self.assertTrue(any(slot["state"] == "room_full" for slot in jongno["slots"]))
-        self.assertEqual(jongno["room_capacity"], 2)
-        self.assertTrue(any(slot["state"] == "available" for slot in guro["slots"]))
         self.assertEqual(guro["campus"], "GURO")
         self.assertEqual(guro["room_capacity"], 1)
-
-        self._fill(InPersonCampus.GURO, 1)
-        guro_full = self.http.get(
-            url,
-            {"case_id": str(self.case.pk), "date": self.on_date.isoformat(), "campus": "GURO"},
-        ).json()
-        self.assertTrue(any(slot["state"] == "room_full" for slot in guro_full["slots"]))
-        omitted = self.http.get(
-            url,
-            {"case_id": str(self.case.pk), "date": self.on_date.isoformat()},
-        ).json()
-        self.assertEqual(omitted["campus"], "JONGNO")
-        self.assertTrue(any(slot["state"] == "room_full" for slot in omitted["slots"]))
+        open_slot = next(slot for slot in guro["slots"] if "T14:00" in slot["start"])
+        self.assertEqual(open_slot["state"], "available")
+        self.assertEqual(open_slot["room_remainings"]["GURO"], 1)

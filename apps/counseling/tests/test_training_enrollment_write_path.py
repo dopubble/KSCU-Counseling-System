@@ -108,7 +108,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 10},
+            {"counselor": str(counselor.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -125,7 +125,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 10},
+            {"counselor": str(counselor.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -147,7 +147,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 10},
+            {"counselor": str(counselor.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -167,7 +167,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 10},
+            {"counselor": str(counselor.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -193,7 +193,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(unapproved.pk), "total_sessions": 10},
+            {"counselor": str(unapproved.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 200)
@@ -211,7 +211,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         response = http.post(
             reverse("counseling:application_detail", args=[application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 8},
+            {"counselor": str(counselor.pk), "total_sessions": 8, "default_in_person_campus": "JONGNO"},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -229,7 +229,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
 
         missing_choice = http.post(
             reverse("counseling:application_detail", args=[first_application.pk]),
-            {"counselor": str(counselor.pk), "total_sessions": 10},
+            {"counselor": str(counselor.pk), "total_sessions": 10, "default_in_person_campus": "JONGNO"},
         )
         self.assertEqual(missing_choice.status_code, 200)
         self.assertContains(missing_choice, "두 기수에 참여 중")
@@ -239,7 +239,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
             reverse("counseling:application_detail", args=[first_application.pk]),
             {
                 "counselor": str(counselor.pk),
-                "total_sessions": 10,
+                "total_sessions": 10, "default_in_person_campus": "JONGNO",
                 "training_enrollment": str(second.pk),
             },
         )
@@ -252,7 +252,7 @@ class TrainingEnrollmentWritePathTests(TestCase):
             reverse("counseling:application_detail", args=[other_application.pk]),
             {
                 "counselor": str(counselor.pk),
-                "total_sessions": 10,
+                "total_sessions": 10, "default_in_person_campus": "JONGNO",
                 "training_enrollment": str(first.pk),
             },
         )

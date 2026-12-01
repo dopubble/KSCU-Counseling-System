@@ -12,6 +12,7 @@ from apps.counseling.constants import (
     weekly_availability_lines as format_weekly_availability_lines,
 )
 from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
+from apps.scheduling.models import InPersonCampus
 
 
 class ApplicationStatus(models.TextChoices):
@@ -218,6 +219,18 @@ class Case(models.Model):
         choices=CounselingMethod.choices,
         default=CounselingMethod.IN_PERSON,
     )
+    default_in_person_campus = models.CharField(
+        "기본 상담 장소",
+        max_length=20,
+        choices=InPersonCampus.choices,
+        blank=True,
+        default="",
+        help_text=(
+            "대면 사례에서 이후 예약에 사용할 기본 장소입니다. "
+            "이미 생성된 예약은 바꾸지 않습니다. "
+            "비대면 사례는 예약 처리에 사용하지 않습니다."
+        ),
+    )
     intake_counseling_method = models.CharField(
         "접수면접 진행 방식",
         max_length=20,
@@ -312,6 +325,41 @@ class Case(models.Model):
         if last_error:
             raise last_error
         super().save(*args, **kwargs)
+
+
+class SessionCampusException(models.Model):
+    """특정 회기만 사례 기본 장소와 다르게 예약할 때 쓰는 예외.
+
+    예약이 없는 회기의 예정 장소다. 이미 만든 예약 행은 바꾸지 않는다.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    case = models.ForeignKey(
+        Case,
+        on_delete=models.CASCADE,
+        related_name="session_campus_exceptions",
+        verbose_name="사례",
+    )
+    session_number = models.PositiveIntegerField("회기")
+    in_person_campus = models.CharField(
+        "상담 장소",
+        max_length=20,
+        choices=InPersonCampus.choices,
+    )
+    updated_at = models.DateTimeField("수정일", auto_now=True)
+
+    class Meta:
+        verbose_name = "회기별 상담 장소 예외"
+        verbose_name_plural = "회기별 상담 장소 예외"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "session_number"],
+                name="unique_case_session_campus_exception",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.case.case_number} {self.session_number}회기 {self.in_person_campus}"
 
 
 class ChatMessage(models.Model):

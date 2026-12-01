@@ -33,6 +33,7 @@ from .forms import (
     SETTING_RECURRING,
 )
 from .in_person_room_capacity import (
+    campus_for_booking,
     get_in_person_busy_intervals,
     in_person_campus_label,
     in_person_room_capacity_limit,
@@ -290,11 +291,29 @@ def remote_zoom_busy_intervals(request):
     )
 
 
-def _booking_campus(request, case: Case) -> str | None:
-    """대면 예약 캘린더의 캠퍼스. 비대면이거나 값이 없으면 종로로 계산하지 않는다."""
-    if case.counseling_method != CounselingMethod.IN_PERSON:
+def _booking_session_number(request, case: Case):
+    """예약 화면이 연 회기. 범위 밖이거나 없으면 사례 기본 장소로 계산한다."""
+    raw = (request.GET.get("session_number") or "").strip()
+    if not raw.isdigit():
         return None
-    return normalize_in_person_campus(request.GET.get("campus"))
+    number = int(raw)
+    total = case.total_sessions or 0
+    if number < 1 or number > total:
+        return None
+    return number
+
+
+def _booking_campus(request, case: Case, exclude_appointment_id=None) -> str | None:
+    """대면 예약 가능 여부의 캠퍼스. 요청의 campus 값은 쓰지 않는다."""
+    appointment = None
+    if exclude_appointment_id:
+        appointment = Appointment.objects.filter(
+            pk=exclude_appointment_id,
+            case=case,
+        ).first()
+    if appointment is not None:
+        return campus_for_booking(case, appointment)
+    return campus_for_booking(case, None, _booking_session_number(request, case))
 
 
 def _get_booking_case_for_user(request, case_id: str) -> Case:
@@ -337,7 +356,7 @@ def booking_slots(request):
 
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
-    campus = _booking_campus(request, case)
+    campus = _booking_campus(request, case, exclude_id)
 
     slots = build_booking_slots_for_date(
         case=case,
@@ -388,7 +407,7 @@ def booking_available_dates(request):
     case = _get_booking_case_for_user(request, case_id)
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
-    campus = _booking_campus(request, case)
+    campus = _booking_campus(request, case, exclude_id)
 
     available_dates = build_available_dates_for_month(
         case=case,

@@ -88,6 +88,7 @@ class AdditionalApplicationMatchingTests(TestCase):
             {
                 "counselor": str(self.counselor_b.pk),
                 "total_sessions": 10,
+                "default_in_person_campus": "JONGNO",
             },
         )
         self.assertEqual(response.status_code, 302)

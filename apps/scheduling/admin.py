@@ -27,6 +27,7 @@ from .models import (
     CounselorAvailability,
     RemoteZoomSchedulingSettings,
 )
+from .in_person_room_capacity import ensure_in_person_room_capacity
 from .services import AppointmentServiceError, confirm_appointment_with_zoom
 from .utils import ZoomAPIError, ZoomNotConfiguredError, verify_zoom_host_emails
 
@@ -75,6 +76,28 @@ def _previous_status_for_admin_save(
             .first()
         )
     return None
+
+
+def _in_person_confirmation_needs_capacity_check(obj: Appointment, *, change: bool) -> bool:
+    """대면 확정이 새 좌석을 차지하거나 시간·장소가 바뀔 때만 정원을 검사한다."""
+    if obj.status != AppointmentStatus.CONFIRMED or not obj.case_id:
+        return False
+    if _case_is_remote(obj.case_id):
+        return False
+    if not change or not obj.pk:
+        return True
+    previous = (
+        Appointment.objects.filter(pk=obj.pk)
+        .values("status", "scheduled_at", "duration_minutes", "in_person_campus")
+        .first()
+    )
+    if previous is None or previous["status"] != AppointmentStatus.CONFIRMED:
+        return True
+    return (
+        previous["scheduled_at"] != obj.scheduled_at
+        or previous["duration_minutes"] != obj.duration_minutes
+        or (previous["in_person_campus"] or "") != (obj.in_person_campus or "")
+    )
 
 
 def _admin_intends_remote_confirm(
@@ -280,7 +303,22 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
 
             raise PermissionDenied(RECORDS_LOCKED_MESSAGE)
         if not _admin_intends_remote_confirm(obj, change=change, form=form):
+            needs_room_check = _in_person_confirmation_needs_capacity_check(
+                obj, change=change
+            )
             super().save_model(request, obj, form, change)
+            if needs_room_check:
+                try:
+                    obj.case = Case.objects.get(pk=obj.case_id)
+                    ensure_in_person_room_capacity(obj)
+                except AppointmentServiceError as exc:
+                    transaction.set_rollback(True)
+                    messages.error(
+                        request,
+                        "대면 상담실 정원이 부족해 저장하지 않았습니다. "
+                        f"기존 상태는 유지됩니다. ({exc})",
+                    )
+                    request._appointment_admin_room_save_failed = True
             return
 
         try:
@@ -307,24 +345,29 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
     def _zoom_save_failed(self, request) -> bool:
         return bool(getattr(request, "_appointment_admin_zoom_save_failed", False))
 
+    def _admin_save_blocked(self, request) -> bool:
+        return self._zoom_save_failed(request) or bool(
+            getattr(request, "_appointment_admin_room_save_failed", False)
+        )
+
     def log_addition(self, request, object, message):
-        if self._zoom_save_failed(request):
+        if self._admin_save_blocked(request):
             return
         super().log_addition(request, object, message)
 
     def log_change(self, request, object, message):
-        if self._zoom_save_failed(request):
+        if self._admin_save_blocked(request):
             return
         super().log_change(request, object, message)
 
     def response_add(self, request, obj, post_url_continue=None):
-        if self._zoom_save_failed(request):
+        if self._admin_save_blocked(request):
             return HttpResponseRedirect(
                 reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_add")
             )
         return super().response_add(request, obj, post_url_continue)
 
     def response_change(self, request, obj):
-        if self._zoom_save_failed(request):
+        if self._admin_save_blocked(request):
             return HttpResponseRedirect(request.path)
         return super().response_change(request, obj)

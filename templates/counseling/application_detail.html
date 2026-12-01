@@ -150,6 +150,9 @@
             담당 상담사: <strong>{{ existing_case.counselor.name }}</strong>
             · 사례번호: <strong>{{ existing_case.case_number }}</strong>
             · 남은 회기: <strong>{{ existing_case.remaining_sessions }} / {{ existing_case.total_sessions }}</strong>
+            {% if existing_case.counseling_method == "IN_PERSON" and existing_case.default_in_person_campus %}
+            · 기본 장소: <strong>{{ existing_case.get_default_in_person_campus_display }}</strong>
+            {% endif %}
             {% if can_unsubmit_records %}
             <div class="mt-2">
                 <button type="button" class="btn btn-sm btn-outline-warning"
@@ -165,9 +168,91 @@
             사례가 생성되었으나 담당 상담사가 아직 없습니다. 오른쪽에서 상담사를 배정해 주세요.
         </div>
         {% endif %}
+
+        {% if session_campus_rows %}
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white fw-semibold">
+                <i class="bi bi-geo-alt me-1 text-kscu"></i>회기별 상담 장소
+            </div>
+            <div class="card-body">
+                <p class="text-muted small">
+                    기본 장소는 <strong>{{ session_campus_rows.0.default_label }}</strong>입니다.
+                    특정 회기만 다른 캠퍼스로 지정할 수 있습니다. 다른 회기와 기본 장소는 바뀌지 않습니다.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th class="text-nowrap">회기</th>
+                                <th class="text-nowrap">장소</th>
+                                <th class="text-nowrap">구분</th>
+                                <th class="text-nowrap">예약</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in session_campus_rows %}
+                            <tr>
+                                <td class="text-nowrap">{{ row.session_number }}회기</td>
+                                <td class="text-nowrap">{{ row.place_kind }} {{ row.place_label }}</td>
+                                <td class="text-nowrap">{% if row.is_exception %}예외{% else %}기본{% endif %}</td>
+                                <td class="text-nowrap">{{ row.status_label }}</td>
+                                <td>
+                                    {% if row.editable %}
+                                    <form method="post" action="{% url 'counseling:application_detail' application.pk %}" class="d-flex flex-wrap gap-2 align-items-center">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="update_session_campus">
+                                        <input type="hidden" name="session_number" value="{{ row.session_number }}">
+                                        {% for value, label in session_campus_options %}
+                                        <label class="form-check-label mb-0 text-nowrap">
+                                            <input class="form-check-input" type="radio" name="in_person_campus" value="{{ value }}" {% if row.selected == value %}checked{% endif %}>
+                                            {{ label }}
+                                        </label>
+                                        {% endfor %}
+                                        <button type="submit" class="btn btn-outline-primary btn-sm">이 회기만 저장</button>
+                                        {% if row.is_exception %}
+                                        <button type="submit" class="btn btn-outline-secondary btn-sm" name="clear" value="1">기본 장소로 되돌리기</button>
+                                        {% endif %}
+                                    </form>
+                                    {% else %}
+                                    <span class="text-muted small">{{ row.locked_reason }}</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 
     <div class="col-lg-5">
+        {% if campus_form %}
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white fw-semibold">
+                <i class="bi bi-geo-alt me-1 text-kscu"></i>기본 상담 장소
+            </div>
+            <div class="card-body">
+                <form method="post" action="{% url 'counseling:application_detail' application.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="update_default_campus">
+                    <p class="text-muted small">이후 새로 잡는 예약에 적용됩니다. 이미 생성된 예약은 바뀌지 않습니다.</p>
+                    {% for option in campus_form.default_in_person_campus %}
+                    <div class="form-check">
+                        {{ option.tag }}
+                        <label class="form-check-label" for="{{ option.id_for_label }}">{{ option.choice_label }}</label>
+                    </div>
+                    {% endfor %}
+                    {% if campus_form.default_in_person_campus.errors %}
+                    <div class="text-danger small mt-1">{{ campus_form.default_in_person_campus.errors.0 }}</div>
+                    {% endif %}
+                    <button type="submit" class="btn btn-outline-primary w-100 mt-3">기본 장소 저장</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white fw-semibold">
                 <i class="bi bi-people me-1 text-kscu"></i>
@@ -235,6 +320,23 @@
                             {% endif %}
                         </div>
                         {% endif %}
+                        {% if match_form.default_in_person_campus %}
+                        <div class="mb-3" id="default-campus-field"{% if match_form.assigned_method and match_form.assigned_method.value != "IN_PERSON" %} hidden{% endif %}{% if match_form.assigned_method %} data-campus-follows-method="1"{% endif %}>
+                            <span class="form-label fw-semibold d-block">{{ match_form.default_in_person_campus.label }} <span class="text-danger">*</span></span>
+                            {% if match_form.default_in_person_campus.help_text %}
+                            <div class="form-text mb-2">{{ match_form.default_in_person_campus.help_text }}</div>
+                            {% endif %}
+                            {% for option in match_form.default_in_person_campus %}
+                            <div class="form-check">
+                                {{ option.tag }}
+                                <label class="form-check-label" for="{{ option.id_for_label }}">{{ option.choice_label }}</label>
+                            </div>
+                            {% endfor %}
+                            {% if match_form.default_in_person_campus.errors %}
+                            <div class="text-danger small mt-1">{{ match_form.default_in_person_campus.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                        {% endif %}
                         <button type="submit" class="btn btn-primary btn-lg w-100">
                             {% if can_change_counselor %}
                             <i class="bi bi-arrow-repeat me-2"></i>상담사 변경
@@ -274,4 +376,24 @@
 .w-35 { width: 35%; min-width: 7rem; }
 .text-kscu { color: #003366; }
 </style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    const block = document.getElementById("default-campus-field");
+    if (!block || !block.dataset.campusFollowsMethod) {
+        return;
+    }
+    const radios = document.querySelectorAll('input[name="assigned_method"]');
+    function syncCampusField() {
+        const selected = document.querySelector('input[name="assigned_method"]:checked');
+        block.hidden = !(selected && selected.value === "IN_PERSON");
+    }
+    radios.forEach(function (radio) {
+        radio.addEventListener("change", syncCampusField);
+    });
+    syncCampusField();
+})();
+</script>
 {% endblock %}

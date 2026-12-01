@@ -252,6 +252,46 @@ def send_appointment_zoom_link_updated_notification(
     return _send(subject, message, recipients)
 
 
+def send_appointment_campus_changed_notification(appointment) -> bool:
+    """확정 예약의 캠퍼스만 바뀐 경우 내담자와 담당 상담사에게 한 번 안내한다."""
+    from django.utils import timezone
+
+    from apps.scheduling.in_person_room_capacity import in_person_campus_label
+
+    case = appointment.case
+    client = appointment.client
+    counselor = appointment.counselor
+    session_label = (
+        f"{appointment.session_number}회기"
+        if appointment.session_number
+        else "상담"
+    )
+    campus_label = in_person_campus_label(appointment.in_person_campus)
+    scheduled_label = f"{timezone.localtime(appointment.scheduled_at):%Y-%m-%d %H:%M}"
+    subject = "[KSCU 상담] 상담 장소 변경 안내"
+    message = (
+        f"{client.name}님, 안녕하세요.\n\n"
+        f"{session_label} 대면 상담 장소가 {campus_label}로 변경되었습니다.\n"
+        f"사례번호: {case.case_number}\n"
+        f"일시: {scheduled_label}\n"
+        f"상담 시간: {appointment.duration_minutes}분\n"
+        f"담당 상담사: {counselor.name if counselor else '—'}\n"
+        f"상담 장소: {campus_label}\n\n"
+        "상담 날짜와 시간은 그대로입니다. "
+        "상담 상세 페이지에서 변경된 장소를 확인해 주세요.\n"
+    )
+    recipients: list[str] = []
+    if client and client.email:
+        recipients.append(client.email)
+    if counselor and counselor.email:
+        counselor_addr = counselor.email.strip()
+        if counselor_addr and counselor_addr not in recipients:
+            recipients.append(counselor_addr)
+    if not recipients:
+        return False
+    return _send(subject, message, recipients)
+
+
 def send_appointment_pending_update_notification(appointment) -> bool:
     """상담사가 확정 전 희망 시간 수정 — 내담자(가입 이메일) 알림."""
     client = appointment.client

@@ -156,6 +156,7 @@
                                 {% admin_sort_th "내담자" "client" %}
                                 {% admin_sort_th "상담 분야" "counseling_type" %}
                                 {% admin_sort_th "담당 상담사" "counselor" %}
+                                <th>기본 장소</th>
                                 {% admin_sort_th "남은 회기" "remaining_sessions" %}
                                 {% admin_sort_th "사례 상태" "status" %}
                                 {% admin_sort_th "매칭 여부" "app_status" %}
@@ -173,6 +174,13 @@
                                     {% include "includes/counseling_type_link.html" with href=app_detail_url text=case.application.counseling_type %}
                                 </td>
                                 <td>{{ case.counselor.name }}</td>
+                                <td>
+                                    {% if case.counseling_method == "IN_PERSON" and case.default_in_person_campus %}
+                                        {{ case.get_default_in_person_campus_display }}
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
                                 <td>
                                     <span class="badge bg-light text-dark border">{{ case.remaining_sessions }} / {{ case.total_sessions }}</span>
                                 </td>
@@ -214,6 +222,7 @@
                                 {% admin_sort_th "내담자" "client" %}
                                 {% admin_sort_th "상담 분야" "counseling_type" %}
                                 {% admin_sort_th "담당 상담사" "counselor" %}
+                                <th>기본 장소</th>
                                 {% admin_sort_th "사례 상태" "status" %}
                                 {% admin_sort_th "신청 상태" "app_status" %}
                                 {% admin_sort_th "당일 취소" "day_of_cancel_count" %}
@@ -232,6 +241,13 @@
                                 </td>
                                 <td>
                                     {% if case.counselor %}{{ case.counselor.name }}{% else %}<span class="text-muted">—</span>{% endif %}
+                                </td>
+                                <td>
+                                    {% if case.counseling_method == "IN_PERSON" and case.default_in_person_campus %}
+                                        {{ case.get_default_in_person_campus_display }}
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
                                 </td>
                                 <td>
                                     <span class="badge bg-secondary">{{ case.get_status_display }}</span>

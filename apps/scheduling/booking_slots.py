@@ -25,6 +25,8 @@ from apps.scheduling.constants import (
     BOOKING_SLOT_INTERVAL_MINUTES,
     BOOKING_SLOT_START_HOUR,
     DEFAULT_APPOINTMENT_DURATION_MINUTES,
+    IN_PERSON_CAMPUS_GURO,
+    IN_PERSON_CAMPUS_JONGNO,
 )
 from apps.scheduling.in_person_room_capacity import (
     count_overlapping_confirmed_in_person,
@@ -57,6 +59,7 @@ class BookingSlot:
     label: str
     room_remaining: int | None = None
     zoom_remaining: int | None = None
+    room_remainings: dict[str, int] | None = None
 
     def to_dict(self) -> dict:
         payload = {
@@ -69,6 +72,8 @@ class BookingSlot:
             payload["room_remaining"] = self.room_remaining
         if self.zoom_remaining is not None:
             payload["zoom_remaining"] = self.zoom_remaining
+        if self.room_remainings is not None:
+            payload["room_remainings"] = self.room_remainings
         return payload
 
 
@@ -194,6 +199,8 @@ class MonthBookingContext:
         "room_limit",
         "include_venue_remainings",
         "campus",
+        "jongno_peers",
+        "guro_peers",
     )
 
     def __init__(
@@ -291,13 +298,36 @@ class MonthBookingContext:
             range_end=range_end,
             exclude_appointment_id=exclude_appointment_id,
         )
-        self.in_person_peers = _load_confirmed_venue_peers(
-            counseling_method=CounselingMethod.IN_PERSON,
-            range_start=range_start,
-            range_end=range_end,
-            exclude_appointment_id=exclude_appointment_id,
-            campus=self.campus or None,
-        )
+        if self.counseling_method == CounselingMethod.IN_PERSON:
+            self.jongno_peers = _load_confirmed_venue_peers(
+                counseling_method=CounselingMethod.IN_PERSON,
+                range_start=range_start,
+                range_end=range_end,
+                exclude_appointment_id=exclude_appointment_id,
+                campus=IN_PERSON_CAMPUS_JONGNO,
+            )
+            self.guro_peers = _load_confirmed_venue_peers(
+                counseling_method=CounselingMethod.IN_PERSON,
+                range_start=range_start,
+                range_end=range_end,
+                exclude_appointment_id=exclude_appointment_id,
+                campus=IN_PERSON_CAMPUS_GURO,
+            )
+            self.in_person_peers = (
+                self.guro_peers
+                if self.campus == IN_PERSON_CAMPUS_GURO
+                else self.jongno_peers
+            )
+        else:
+            self.jongno_peers = []
+            self.guro_peers = []
+            self.in_person_peers = _load_confirmed_venue_peers(
+                counseling_method=CounselingMethod.IN_PERSON,
+                range_start=range_start,
+                range_end=range_end,
+                exclude_appointment_id=exclude_appointment_id,
+                campus=self.campus or None,
+            )
         if self.counseling_method == CounselingMethod.REMOTE:
             self.venue_peers = self.remote_peers
             self.venue_limit = self.zoom_limit
@@ -411,13 +441,31 @@ class MonthBookingContext:
             state = self.resolve_slot_state(slot_start)
             room_remaining = None
             zoom_remaining = None
-            if self.include_venue_remainings:
+            room_remainings = None
+            if self.counseling_method == CounselingMethod.IN_PERSON:
+                room_remainings = {
+                    IN_PERSON_CAMPUS_JONGNO: _venue_remaining(
+                        self.jongno_peers,
+                        in_person_room_capacity_limit(IN_PERSON_CAMPUS_JONGNO),
+                        slot_start,
+                        slot_end,
+                    ),
+                    IN_PERSON_CAMPUS_GURO: _venue_remaining(
+                        self.guro_peers,
+                        in_person_room_capacity_limit(IN_PERSON_CAMPUS_GURO),
+                        slot_start,
+                        slot_end,
+                    ),
+                }
+                room_remaining = room_remainings.get(self.campus, 0)
+            elif self.include_venue_remainings:
                 room_remaining = _venue_remaining(
                     self.in_person_peers,
                     self.room_limit,
                     slot_start,
                     slot_end,
                 )
+            if self.include_venue_remainings:
                 zoom_remaining = remote_zoom_same_start_remaining(
                     scheduled_at=slot_start,
                     duration_minutes=self.duration_minutes,
@@ -431,6 +479,7 @@ class MonthBookingContext:
                     label=_slot_label(slot_start, slot_end),
                     room_remaining=room_remaining,
                     zoom_remaining=zoom_remaining,
+                    room_remainings=room_remainings,
                 )
             )
         return slots
@@ -525,7 +574,10 @@ def build_booking_slots_for_date(
     if month_context is not None:
         return month_context.build_slots_for_date(on_date)
 
-    if include_venue_remainings:
+    if (
+        include_venue_remainings
+        or case.counseling_method == CounselingMethod.IN_PERSON
+    ):
         day_end = on_date.fromordinal(on_date.toordinal() + 1)
         ctx = MonthBookingContext(
             case=case,
@@ -534,7 +586,7 @@ def build_booking_slots_for_date(
             duration_minutes=duration_minutes,
             exclude_appointment_id=exclude_appointment_id,
             require_full_duration=require_full_duration,
-            include_venue_remainings=True,
+            include_venue_remainings=include_venue_remainings,
             campus=campus,
         )
         return ctx.build_slots_for_date(on_date)

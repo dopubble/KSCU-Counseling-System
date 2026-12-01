@@ -47,8 +47,6 @@
                     {% if booking_calendar_remote %}비대면 만석{% else %}대면 상담실 만석{% endif %}
                 </span>
             </div>
-            {% include "includes/booking_campus_picker.html" %}
-
             <div class="booking-calendar-layout mt-3">
                 <section class="booking-calendar-panel">
                     <div class="booking-calendar-panel-header">날짜 선택</div>
@@ -76,6 +74,7 @@
                     <div id="bookingConfirmPanel" class="booking-confirm-panel d-none">
                         <p class="small fw-semibold mb-2">선택한 시간</p>
                         <p class="mb-3" id="bookingSelectedTimeLabel">—</p>
+                        {% include "includes/booking_campus_picker.html" %}
                         <div class="mb-3">
                             <label for="id_message" class="form-label fw-semibold">요청 내용 (선택)</label>
                             <textarea name="message" id="id_message" class="form-control" rows="3"
@@ -101,5 +100,5 @@
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/ko.global.min.js"></script>
-<script src="{% static 'js/booking_calendar.js' %}?v=9"></script>
+<script src="{% static 'js/booking_calendar.js' %}?v=11"></script>
 {% endblock %}

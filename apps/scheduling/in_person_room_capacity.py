@@ -31,6 +31,59 @@ def normalize_in_person_campus(raw) -> str:
     return IN_PERSON_CAMPUS_JONGNO
 
 
+def campus_for_new_in_person_booking(case, session_number=None) -> str:
+    """신규 대면 예약 장소.
+
+    그 회기에 예외 장소가 있으면 예외를 쓴다.
+    없으면 사례 기본 장소이고, 기본 장소도 비어 있으면 종로다.
+    """
+    if getattr(case, "counseling_method", "") != CounselingMethod.IN_PERSON:
+        return IN_PERSON_CAMPUS_JONGNO
+    number = _session_number_or_none(session_number)
+    if number and getattr(case, "pk", None):
+        from apps.counseling.models import SessionCampusException
+
+        exception = (
+            SessionCampusException.objects.filter(case_id=case.pk, session_number=number)
+            .values_list("in_person_campus", flat=True)
+            .first()
+        )
+        if exception:
+            return normalize_in_person_campus(exception)
+    value = (getattr(case, "default_in_person_campus", "") or "").strip()
+    if value == IN_PERSON_CAMPUS_GURO:
+        return IN_PERSON_CAMPUS_GURO
+    return IN_PERSON_CAMPUS_JONGNO
+
+
+def campus_for_booking(case, appointment=None, session_number=None) -> str | None:
+    """예약 가능 여부를 판단할 캠퍼스.
+
+    기존 예약이 있으면 그 회기에 저장된 장소다.
+    아직 예약이 없으면 회기 예외 장소, 없으면 사례 기본 장소다.
+    """
+    if getattr(case, "counseling_method", "") != CounselingMethod.IN_PERSON:
+        return None
+    if appointment is not None and getattr(appointment, "pk", None):
+        return appointment_in_person_campus(appointment)
+    number = session_number
+    if number is None and appointment is not None:
+        number = getattr(appointment, "session_number", None)
+    return campus_for_new_in_person_booking(case, number)
+
+
+def _session_number_or_none(raw):
+    if raw is None or raw == "":
+        return None
+    try:
+        number = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if number < 1:
+        return None
+    return number
+
+
 def in_person_campus_label(raw) -> str:
     return IN_PERSON_CAMPUS_LABELS[normalize_in_person_campus(raw)]
 
@@ -124,6 +177,29 @@ def check_in_person_room_capacity(
     return True, ""
 
 
+# PostgreSQL 트랜잭션 자문 잠금. 예약 행이 없어도 같은 캠퍼스 검사를 직렬화한다.
+_IN_PERSON_CAPACITY_LOCK_NAMESPACE = 1482182739
+
+
+def lock_in_person_campus_capacity(campus: str | None) -> None:
+    """같은 캠퍼스의 대면 정원 검사를 트랜잭션 끝까지 직렬화한다.
+
+    PostgreSQL은 pg_advisory_xact_lock을 쓴다. 확정 예약이 없는 시간에도
+    두 상담사의 마지막 좌석 확정이 동시에 통과하지 않는다.
+    """
+    from django.db import connection
+
+    if connection.vendor != "postgresql":
+        return
+    normalized = normalize_in_person_campus(campus)
+    campus_key = 2 if normalized == IN_PERSON_CAMPUS_GURO else 1
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, %s)",
+            [_IN_PERSON_CAPACITY_LOCK_NAMESPACE, campus_key],
+        )
+
+
 def ensure_in_person_room_capacity(
     appointment: Appointment,
     *,
@@ -131,6 +207,8 @@ def ensure_in_person_room_capacity(
     duration_minutes: int | None = None,
     exclude_appointment_id=None,
 ) -> None:
+    if appointment.case.counseling_method == CounselingMethod.IN_PERSON:
+        lock_in_person_campus_capacity(appointment_in_person_campus(appointment))
     ok, message = check_in_person_room_capacity(
         appointment,
         scheduled_at=scheduled_at,

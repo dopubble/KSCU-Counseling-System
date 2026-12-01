@@ -1,15 +1,15 @@
 {% if not booking_calendar_remote and booking_calendar_campuses %}
-<div class="booking-campus-picker" id="bookingCampusPicker">
-    <div class="booking-campus-picker-label">상담 장소</div>
+<div class="booking-fixed-campus mb-3">
+    <div class="booking-fixed-campus-label">상담 장소</div>
     <div class="booking-campus-picker-options">
         {% for campus in booking_calendar_campuses %}
         <label class="booking-campus-option">
             <input type="radio" name="in_person_campus" value="{{ campus.value }}"
-                   {% if campus.value == booking_calendar_campus %}checked{% endif %}>
-            <span>{{ campus.label }} <span class="text-muted">({{ campus.capacity }}석)</span></span>
+                   {% if campus.value == booking_calendar_campus %}checked{% endif %}
+                   disabled>
+            <span>{{ campus.label }}</span>
         </label>
         {% endfor %}
     </div>
-    <p class="booking-campus-picker-note mb-0">종로캠퍼스와 구로캠퍼스의 예약 가능 좌석은 따로 계산됩니다.</p>
 </div>
 {% endif %}

@@ -172,7 +172,7 @@
         if (config.excludeAppointmentId) {
             params.set("exclude_appointment_id", config.excludeAppointmentId);
         }
-        appendCampus(params);
+        appendSession(params);
         return `${config.slotsUrl}?${params.toString()}`;
     }
 
@@ -184,8 +184,13 @@
         if (config.excludeAppointmentId) {
             params.set("exclude_appointment_id", config.excludeAppointmentId);
         }
-        appendCampus(params);
+        appendSession(params);
         return `${availableDatesUrl}?${params.toString()}`;
+    }
+
+    function appendSession(params) {
+        if (!config.sessionNumber) return;
+        params.set("session_number", String(config.sessionNumber));
     }
 
     function campusLabel(value) {
@@ -194,17 +199,13 @@
         return match ? match.label : "";
     }
 
-    function selectedCampus() {
-        const checked = document.querySelector('input[name="in_person_campus"]:checked');
-        return checked ? checked.value : config.campus || "";
-    }
-
-    function appendCampus(params) {
-        if (config.remote) return;
-        const campus = selectedCampus();
-        if (!campus) return;
-        config.campus = campus;
-        params.set("campus", campus);
+    function campusSeatText(slot) {
+        const remainings = slot.room_remainings;
+        if (!remainings) return "";
+        const jongno = remainings.JONGNO;
+        const guro = remainings.GURO;
+        if (jongno === undefined || guro === undefined) return "";
+        return `종로 ${jongno}석 / 구로 ${guro}석`;
     }
 
     function slotStateLabel(state) {
@@ -238,20 +239,18 @@
         }
     }
 
-    function formatCounselorSlotMeta(slot) {
+    function formatSlotMeta(slot) {
         const stateText = slotStateLabel(slot.state);
+        const seats = config.remote ? "" : campusSeatText(slot);
+        if (seats) return `${stateText} · ${seats}`;
         if (
-            !isCounselorCalendar ||
-            slot.room_remaining === undefined ||
-            slot.zoom_remaining === undefined
+            isCounselorCalendar &&
+            slot.room_remaining !== undefined &&
+            slot.zoom_remaining !== undefined
         ) {
-            return stateText;
+            return `${stateText} · 대면 ${slot.room_remaining} / 비대면 ${slot.zoom_remaining}`;
         }
-        if (!config.remote) {
-            const label = campusLabel(config.campus) || "대면";
-            return `${stateText} · ${label} ${slot.room_remaining}석`;
-        }
-        return `${stateText} · 대면 ${slot.room_remaining} / 비대면 ${slot.zoom_remaining}`;
+        return stateText;
     }
 
     function renderSlots(slots) {
@@ -281,9 +280,7 @@
 
             const stateSpan = document.createElement("span");
             stateSpan.className = "booking-slot-state";
-            stateSpan.textContent = isCounselorCalendar
-                ? formatCounselorSlotMeta(slot)
-                : slotStateLabel(slot.state);
+            stateSpan.textContent = formatSlotMeta(slot);
 
             btn.appendChild(timeSpan);
             btn.appendChild(stateSpan);
@@ -456,32 +453,6 @@
     });
 
     calendar.render();
-
-    document.querySelectorAll('input[name="in_person_campus"]').forEach((input) => {
-        input.addEventListener("change", function () {
-            if (!input.checked || config.remote) return;
-            config.campus = input.value;
-            loadedMonthKey = "";
-            hideConfirmPanel();
-            selectedDate = null;
-            if (slotPanelTitleEl) {
-                slotPanelTitleEl.textContent = "날짜를 선택해 주세요";
-            }
-            if (slotListEl) {
-                slotListEl.innerHTML =
-                    '<div class="booking-slot-empty">달력에서 날짜를 선택하면 30분 단위 시간대가 표시됩니다.</div>';
-            }
-            refreshMonthAvailability();
-            if (calendar) {
-                calendar.getEvents().forEach((event) => {
-                    if (event.display === "background") {
-                        event.remove();
-                    }
-                });
-                calendar.render();
-            }
-        });
-    });
 
     if (durationInput) {
         durationInput.addEventListener("change", function () {

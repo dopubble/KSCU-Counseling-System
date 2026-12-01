@@ -26,6 +26,8 @@ from apps.counseling.models import (
     TrainingEnrollment,
     TrainingEnrollmentStatus,
 )
+from apps.scheduling.constants import IN_PERSON_CAMPUS_GURO, IN_PERSON_CAMPUS_JONGNO
+from apps.scheduling.models import InPersonCampus
 from apps.counseling.privacy import mask_client_name
 from apps.counseling.presentation_board import (
     PRESENTATION_COMMENT_ACCEPT_ATTR,
@@ -492,6 +494,15 @@ class CounselorMatchForm(forms.Form):
         error_messages={"required": "실제 상담방식을 선택해 주세요."},
     )
 
+    default_in_person_campus = forms.ChoiceField(
+        label="기본 상담 장소",
+        choices=InPersonCampus.choices,
+        widget=forms.RadioSelect(attrs={"class": "form-check-input"}),
+        required=False,
+        help_text="이 사례의 이후 대면 예약에 사용할 기본 장소입니다.",
+        error_messages={"required": "기본 상담 장소를 선택해 주세요."},
+    )
+
 
 
     def __init__(
@@ -508,6 +519,8 @@ class CounselorMatchForm(forms.Form):
 
         require_assigned_method=False,
 
+        default_campus_mode="hidden",
+
         **kwargs,
 
     ):
@@ -516,6 +529,7 @@ class CounselorMatchForm(forms.Form):
 
         self.require_total_sessions = require_total_sessions
         self.require_assigned_method = require_assigned_method
+        self.default_campus_mode = default_campus_mode
 
         if not require_total_sessions:
 
@@ -525,6 +539,11 @@ class CounselorMatchForm(forms.Form):
             self.fields.pop("assigned_method", None)
         else:
             self.fields["assigned_method"].required = True
+
+        if default_campus_mode == "hidden":
+            self.fields.pop("default_in_person_campus", None)
+        elif default_campus_mode == "required":
+            self.fields["default_in_person_campus"].required = True
 
         counts = active_case_counts or {}
 
@@ -609,6 +628,7 @@ class CounselorMatchForm(forms.Form):
 
     def clean(self):
         cleaned = super().clean()
+        self._validate_default_campus(cleaned)
         counselor_id = cleaned.get("counselor")
         if not counselor_id:
             return cleaned
@@ -641,6 +661,35 @@ class CounselorMatchForm(forms.Form):
         if value not in (CounselingMethod.IN_PERSON, CounselingMethod.REMOTE):
             raise forms.ValidationError("실제 상담방식을 선택해 주세요.")
         return value
+
+    def _validate_default_campus(self, cleaned):
+        if "default_in_person_campus" not in self.fields:
+            cleaned["default_in_person_campus"] = ""
+            return
+        if self.default_campus_mode == "required":
+            return
+        needs_campus = (
+            self.default_campus_mode == "if_in_person"
+            and (cleaned.get("assigned_method") or "").strip() == CounselingMethod.IN_PERSON
+        )
+        if not needs_campus:
+            cleaned["default_in_person_campus"] = ""
+            return
+        value = (cleaned.get("default_in_person_campus") or "").strip()
+        if value not in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
+            self.add_error("default_in_person_campus", "기본 상담 장소를 선택해 주세요.")
+        else:
+            cleaned["default_in_person_campus"] = value
+
+
+class CaseDefaultCampusForm(forms.Form):
+    default_in_person_campus = forms.ChoiceField(
+        label="기본 상담 장소",
+        choices=InPersonCampus.choices,
+        widget=forms.RadioSelect(attrs={"class": "form-check-input"}),
+        help_text="이후 새로 잡는 예약에 적용됩니다. 이미 생성된 예약은 바뀌지 않습니다.",
+        error_messages={"required": "기본 상담 장소를 선택해 주세요."},
+    )
 
 
 class CancelRequestForm(forms.Form):

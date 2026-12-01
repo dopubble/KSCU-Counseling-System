@@ -48,6 +48,7 @@ from .emailing import (
 from .forms import (
     BoardPostForm,
     CancelRequestForm,
+    CaseDefaultCampusForm,
     CounselingApplyForm,
     CounselorMatchForm,
     SessionMaterialUploadForm,
@@ -95,7 +96,6 @@ from apps.scheduling.forms import (
     AppointmentRequestForm,
     AppointmentScheduleForm,
 )
-from apps.scheduling.in_person_room_capacity import normalize_in_person_campus
 from apps.scheduling.models import Appointment, AppointmentStatus, CounselorAvailability
 from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
 from apps.scheduling.services import (
@@ -161,6 +161,9 @@ from .services import (
     get_confirmed_appointment_for_application,
     get_counselor_active_case_counts,
     reassign_counselor,
+    update_case_default_in_person_campus,
+    describe_session_campuses,
+    set_session_in_person_campus,
     request_appointment_cancel,
     approve_appointment_cancel_request,
     approve_session_schedule_change_request,
@@ -677,6 +680,20 @@ def _get_client_profile(user):
         return None
 
 
+def _match_default_campus_mode(application, *, can_assign_new: bool) -> str:
+    """신규 매칭 폼에 기본 장소를 어떻게 보여줄지."""
+    if not can_assign_new:
+        return "hidden"
+    from apps.counseling.constants import APPLICATION_COUNSELING_METHOD_BOTH
+
+    method = (application.counseling_method or "").strip()
+    if method == APPLICATION_COUNSELING_METHOD_BOTH:
+        return "if_in_person"
+    if method == CounselingMethod.REMOTE:
+        return "hidden"
+    return "required"
+
+
 @role_required(UserRole.ADMIN)
 def application_detail(request, pk):
     """상담 신청 상세 및 상담사 매칭 (관리자)"""
@@ -708,8 +725,79 @@ def application_detail(request, pk):
     needs_assigned_method = can_assign_new and (
         (application.counseling_method or "").strip() == APPLICATION_COUNSELING_METHOD_BOTH
     )
+    default_campus_mode = _match_default_campus_mode(
+        application,
+        can_assign_new=can_assign_new,
+    )
+    campus_form = None
 
-    if request.method == "POST":
+    if request.method == "POST" and request.POST.get("action") == "update_default_campus":
+        if (
+            existing_case is None
+            or existing_case.counseling_method != CounselingMethod.IN_PERSON
+        ):
+            messages.error(request, "대면 사례만 기본 상담 장소를 변경할 수 있습니다.")
+            return redirect("counseling:application_detail", pk=pk)
+        campus_form = CaseDefaultCampusForm(request.POST)
+        if campus_form.is_valid():
+            update_case_default_in_person_campus(
+                existing_case,
+                campus_form.cleaned_data["default_in_person_campus"],
+            )
+            messages.success(
+                request,
+                "기본 상담 장소를 저장했습니다. 이미 생성된 예약은 변경하지 않았습니다.",
+            )
+            return redirect("counseling:application_detail", pk=pk)
+        messages.error(request, "기본 상담 장소를 선택해 주세요.")
+        match_form = CounselorMatchForm(
+            counselor_profiles=counselors,
+            active_case_counts=active_case_counts,
+            require_total_sessions=can_assign_new,
+            require_assigned_method=needs_assigned_method,
+            default_campus_mode="hidden",
+            initial=(
+                {"counselor": str(existing_case.counselor_id)}
+                if existing_case and existing_case.counselor_id
+                else None
+            ),
+        )
+    elif request.method == "POST" and request.POST.get("action") == "update_session_campus":
+        if (
+            existing_case is None
+            or existing_case.counseling_method != CounselingMethod.IN_PERSON
+        ):
+            messages.error(request, "대면 사례만 회기 장소를 변경할 수 있습니다.")
+            return redirect("counseling:application_detail", pk=pk)
+        try:
+            appointment, changed = set_session_in_person_campus(
+                existing_case,
+                request.POST.get("session_number"),
+                request.POST.get("in_person_campus"),
+                clear=request.POST.get("clear") == "1",
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        except AppointmentServiceError as exc:
+            messages.error(request, str(exc))
+        else:
+            if (
+                changed
+                and appointment is not None
+                and appointment.status
+                in (AppointmentStatus.CONFIRMED, AppointmentStatus.SCHEDULED)
+            ):
+                from apps.counseling.emailing import (
+                    send_appointment_campus_changed_notification,
+                )
+
+                send_appointment_campus_changed_notification(appointment)
+            messages.success(
+                request,
+                "해당 회기의 상담 장소를 저장했습니다. 다른 회기와 사례 기본 장소는 바꾸지 않았습니다.",
+            )
+        return redirect("counseling:application_detail", pk=pk)
+    elif request.method == "POST":
         if existing_case is not None:
             _ensure_records_unlocked(existing_case)
         if not show_match_form:
@@ -722,6 +810,7 @@ def application_detail(request, pk):
             active_case_counts=active_case_counts,
             require_total_sessions=can_assign_new,
             require_assigned_method=needs_assigned_method,
+            default_campus_mode=default_campus_mode,
         )
         if match_form.is_valid():
             counselor = get_object_or_404(
@@ -750,6 +839,9 @@ def application_detail(request, pk):
                         counselor,
                         total_sessions=total_sessions,
                         assigned_method=match_form.cleaned_data.get("assigned_method"),
+                        default_in_person_campus=match_form.cleaned_data.get(
+                            "default_in_person_campus"
+                        ),
                         training_enrollment=enrollment,
                     )
                     messages.success(
@@ -788,7 +880,19 @@ def application_detail(request, pk):
             active_case_counts=active_case_counts,
             require_total_sessions=can_assign_new,
             require_assigned_method=needs_assigned_method,
+            default_campus_mode=default_campus_mode,
             initial=initial,
+        )
+
+    if (
+        campus_form is None
+        and existing_case is not None
+        and existing_case.counseling_method == CounselingMethod.IN_PERSON
+    ):
+        campus_form = CaseDefaultCampusForm(
+            initial={
+                "default_in_person_campus": existing_case.default_in_person_campus,
+            }
         )
 
     schedule = application.preferred_schedule or {}
@@ -825,6 +929,17 @@ def application_detail(request, pk):
                 existing_case and existing_case.records_submitted_at is not None
             ),
             "match_form": match_form,
+            "campus_form": campus_form,
+            "session_campus_rows": (
+                describe_session_campuses(existing_case)
+                if existing_case is not None
+                and existing_case.counseling_method == CounselingMethod.IN_PERSON
+                else []
+            ),
+            "session_campus_options": [
+                ("JONGNO", "종로캠퍼스"),
+                ("GURO", "구로캠퍼스"),
+            ],
             "can_assign_new": can_assign_new,
             "can_change_counselor": can_change_counselor,
             "show_match_form": show_match_form,
@@ -1293,19 +1408,6 @@ def client_session_material_delete(request, case_pk, session_number, material_pk
     )
 
 
-@role_required(UserRole.CLIENT)
-def _posted_in_person_campus(request, case, *, keep_when_blank: bool = False):
-    """대면 예약 폼의 캠퍼스. 비대면은 무시하고, 빈 값은 기존 장소를 유지할 수 있다."""
-    if case.counseling_method != CounselingMethod.IN_PERSON:
-        return None
-    if "in_person_campus" not in request.POST:
-        return None if keep_when_blank else normalize_in_person_campus(None)
-    raw = (request.POST.get("in_person_campus") or "").strip()
-    if not raw and keep_when_blank:
-        return None
-    return normalize_in_person_campus(raw)
-
-
 def client_session_booking_calendar(request, case_pk, session_number):
     """회기별 예약·일정 변경 — 전체 화면 예약 캘린더."""
     case = _get_client_case(request, case_pk)
@@ -1360,7 +1462,6 @@ def client_session_booking_calendar(request, case_pk, session_number):
                 )
 
         message = (form.cleaned_data.get("message") or "").strip()
-        posted_campus = _posted_in_person_campus(request, case, keep_when_blank=True)
 
         if card.is_confirmed and card.appointment:
             SessionScheduleChangeRequest.objects.filter(
@@ -1373,7 +1474,7 @@ def client_session_booking_calendar(request, case_pk, session_number):
                 appointment=card.appointment,
                 client=request.user,
                 preferred_datetime=preferred_datetime,
-                preferred_in_person_campus=posted_campus or "",
+                preferred_in_person_campus="",
                 message=message,
             )
             send_schedule_change_request_notification(schedule_request)
@@ -1383,14 +1484,21 @@ def client_session_booking_calendar(request, case_pk, session_number):
             )
             return redirect("client:case_detail", pk=case.pk)
 
-        ensure_pending_session_appointment(
-            case=case,
-            client=request.user,
-            session_number=session_number,
-            scheduled_at=preferred_datetime,
-            request_message=message,
-            in_person_campus=posted_campus,
-        )
+        try:
+            ensure_pending_session_appointment(
+                case=case,
+                client=request.user,
+                session_number=session_number,
+                scheduled_at=preferred_datetime,
+                request_message=message,
+            )
+        except AppointmentServiceError as exc:
+            messages.error(request, str(exc))
+            return redirect(
+                "client:session_booking_calendar",
+                case_pk=case.pk,
+                session_number=session_number,
+            )
         had_pending = bool(
             card.appointment and card.appointment.status == AppointmentStatus.PENDING
         )
@@ -1484,7 +1592,6 @@ def client_session_schedule_change(request, case_pk, session_number):
             return redirect("client:case_detail", pk=case.pk)
 
     message = (form.cleaned_data.get("message") or "").strip()
-    posted_campus = _posted_in_person_campus(request, case, keep_when_blank=True)
 
     if card.is_confirmed and card.appointment:
         SessionScheduleChangeRequest.objects.filter(
@@ -1497,7 +1604,7 @@ def client_session_schedule_change(request, case_pk, session_number):
             appointment=card.appointment,
             client=request.user,
             preferred_datetime=preferred_datetime,
-            preferred_in_person_campus=posted_campus or "",
+            preferred_in_person_campus="",
             message=message,
         )
         send_schedule_change_request_notification(schedule_request)
@@ -1507,14 +1614,17 @@ def client_session_schedule_change(request, case_pk, session_number):
         )
         return redirect("client:case_detail", pk=case.pk)
 
-    appointment = ensure_pending_session_appointment(
-        case=case,
-        client=request.user,
-        session_number=session_number,
-        scheduled_at=preferred_datetime,
-        request_message=message,
-        in_person_campus=posted_campus,
-    )
+    try:
+        appointment = ensure_pending_session_appointment(
+            case=case,
+            client=request.user,
+            session_number=session_number,
+            scheduled_at=preferred_datetime,
+            request_message=message,
+        )
+    except AppointmentServiceError as exc:
+        messages.error(request, str(exc))
+        return redirect("client:case_detail", pk=case.pk)
     had_pending = bool(
         card.appointment and card.appointment.status == AppointmentStatus.PENDING
     )
@@ -1661,6 +1771,9 @@ def client_session_cancel_withdraw(request, case_pk, appointment_pk):
 
     try:
         withdraw_appointment_cancel_request(appointment)
+    except AppointmentOperationError as exc:
+        messages.error(request, exc.message)
+        return redirect(redirect_to)
     except ValueError:
         messages.error(request, "철회할 취소 요청이 없습니다.")
         return redirect(redirect_to)
@@ -2938,7 +3051,6 @@ def counselor_session_appointment_book(request, case_pk, session_number):
                     session_number=session_number,
                     scheduled_at=form.cleaned_data["scheduled_at"],
                     duration_minutes=form.cleaned_data["duration_minutes"],
-                    in_person_campus=_posted_in_person_campus(request, case),
                 )
                 success_msg = (
                     f"{session_number}회기 예약이 확정되었습니다. "
@@ -3034,9 +3146,6 @@ def counselor_session_appointment_reschedule(request, case_pk, session_number):
                     appointment,
                     new_scheduled_at=form.cleaned_data["scheduled_at"],
                     duration_minutes=form.cleaned_data["duration_minutes"],
-                    in_person_campus=_posted_in_person_campus(
-                        request, case, keep_when_blank=True
-                    ),
                 )
             except AppointmentServiceError as exc:
                 messages.error(request, str(exc))

@@ -213,6 +213,29 @@
     color: #64748b;
 }
 
+.booking-fixed-campus-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    margin-bottom: 0.45rem;
+}
+
+.booking-fixed-campus .booking-campus-option {
+    cursor: default;
+}
+
+.booking-fixed-campus input {
+    pointer-events: none;
+}
+
+.booking-fixed-campus .booking-campus-option:has(input:checked) span {
+    font-weight: 700;
+    color: #003366;
+}
+
+.booking-fixed-campus .booking-campus-option:has(input:not(:checked)) {
+    color: #94a3b8;
+}
+
 .booking-cal-event-place {
     display: block;
     font-size: 0.68rem;
