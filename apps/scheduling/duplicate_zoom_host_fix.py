@@ -347,7 +347,11 @@ def rebalance_zoom_hosts_after_confirm(
     if not overlapping_same_host:
         return []
 
-    expected = assign_host_emails_for_appointments(appointments)
+    expected = assign_host_emails_for_appointments(
+        appointments,
+        pin_stored_hosts=True,
+        unpinned_appointment_ids={trigger.pk},
+    )
     target = (expected.get(str(trigger.pk), "") or "").strip()
     if not target or target.lower() == stored:
         return []

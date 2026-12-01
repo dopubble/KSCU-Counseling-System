@@ -107,7 +107,10 @@ def zoom_host_assignable_for_slot(
         scheduled_at=scheduled_at,
         duration_minutes=duration_minutes,
     )
-    assignments = assign_host_emails_for_appointments(peers + [candidate])
+    assignments = assign_host_emails_for_appointments(
+        peers + [candidate],
+        pin_stored_hosts=True,
+    )
     email = (assignments.get(candidate_key) or "").strip()
     if not email:
         return False, None
@@ -184,6 +187,10 @@ def ensure_remote_zoom_capacity(
     duration_minutes: int | None = None,
     exclude_appointment_id=None,
 ) -> None:
+    if appointment.case.counseling_method == CounselingMethod.REMOTE:
+        from apps.scheduling.zoom_host_lock import lock_remote_zoom_host_pool
+
+        lock_remote_zoom_host_pool()
     ok, message = check_remote_zoom_capacity(
         appointment,
         scheduled_at=scheduled_at,

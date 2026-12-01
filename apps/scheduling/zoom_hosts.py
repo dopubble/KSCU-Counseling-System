@@ -169,6 +169,9 @@ def buffer_overlapping_confirmed_remote_peers(
 
 def assign_host_emails_for_appointments(
     appointments: list[Appointment],
+    *,
+    pin_stored_hosts: bool = False,
+    unpinned_appointment_ids: set | None = None,
 ) -> dict[str, str]:
     """
     겹치는 비대면 예약에 Licensed 이메일 배정.
@@ -176,6 +179,10 @@ def assign_host_emails_for_appointments(
     확정 순(confirmed_at) → 같은 순서면 상담 시각 → pk 순으로
     빈 호스트를 배정한다. 버퍼 안에서 호스트가 없으면 해당 건은 결과에 없음(예약 불가).
     Licensed 풀 외(hakyss 등) 저장 호스트는 이 함수에서 건너뛴다.
+
+    pin_stored_hosts=True이면 이미 Zoom이 생성된 확정 예약은 저장된 호스트를
+    유지한 채 점유만 남긴다. 회의가 없는 예약과 unpinned_appointment_ids만
+    실제로 비어 있는 호스트를 받는다.
     """
     licensed_emails = get_zoom_licensed_user_emails()
     if not licensed_emails:
@@ -213,7 +220,31 @@ def assign_host_emails_for_appointments(
             return (apt.confirmed_at, interval.start, apt.pk or 0)
         return (_SORT_LAST, interval.start, apt.pk or 0)
 
-    for apt, interval in sorted(remote_pairs, key=_order_key):
+    unpinned_ids = {str(item) for item in (unpinned_appointment_ids or set())}
+    ordered_pairs = sorted(remote_pairs, key=_order_key)
+    if pin_stored_hosts:
+        assignable_pairs = []
+        for apt, interval in ordered_pairs:
+            zoom = getattr(apt, "zoom_meeting", None)
+            stored = (zoom.zoom_host_email or "").strip().lower() if zoom else ""
+            if stored and stored not in licensed_set:
+                continue
+            if (
+                str(apt.pk) not in unpinned_ids
+                and apt.status == AppointmentStatus.CONFIRMED
+                and stored in licensed_set
+            ):
+                pinned_id = host_id_for_email(stored)
+                if pinned_id:
+                    _reserve(pinned_id, interval)
+                    email = email_for_host_id(pinned_id)
+                    if email:
+                        result[str(apt.pk)] = email
+                continue
+            assignable_pairs.append((apt, interval))
+        ordered_pairs = assignable_pairs
+
+    for apt, interval in ordered_pairs:
         zoom = getattr(apt, "zoom_meeting", None)
         stored = (zoom.zoom_host_email or "").strip().lower() if zoom else ""
         if stored and stored not in licensed_set:
@@ -322,5 +353,9 @@ def resolve_zoom_host_email_for_appointment(appointment: Appointment) -> str:
     if appointment.pk and appointment not in peers:
         peers.append(appointment)
 
-    assignments = assign_host_emails_for_appointments(peers)
+    assignments = assign_host_emails_for_appointments(
+        peers,
+        pin_stored_hosts=True,
+        unpinned_appointment_ids={appointment.pk} if appointment.pk else None,
+    )
     return assignments.get(str(appointment.pk), "")

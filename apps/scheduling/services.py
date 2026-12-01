@@ -25,6 +25,7 @@ from .utils import (
     update_zoom_meeting_participant_settings,
 )
 from .remote_zoom_capacity import ensure_remote_zoom_capacity
+from .zoom_capacity import REMOTE_ZOOM_CAPACITY_FULL_MESSAGE
 from .in_person_room_capacity import (
     campus_for_new_in_person_booking,
     ensure_in_person_room_capacity,
@@ -395,7 +396,12 @@ def attach_zoom_meeting_to_confirmed_appointment(
     if existing:
         synced = _sync_zoom_meeting_from_api(existing, appointment)
         if synced is not None:
-            return synced
+            current_host = (synced.zoom_host_email or "").strip().lower()
+            if not zoom_host_has_same_email_buffer_conflict(
+                appointment,
+                stored_email=current_host,
+            ):
+                return synced
 
     old_meeting_id = (existing.zoom_meeting_id or "").strip() if existing else ""
 
@@ -916,16 +922,17 @@ def reschedule_confirmed_appointment(
             and expected_host
             and expected_host.lower() != current_host_l
         )
+        if host_conflict and not reassign:
+            raise AppointmentServiceError(REMOTE_ZOOM_CAPACITY_FULL_MESSAGE)
 
         if reassign:
             try:
-                _create_zoom_meeting_for_appointment(
+                created_zoom, _launch_url = _create_zoom_meeting_for_appointment(
                     appointment,
                     host_user_email=expected_host,
                 )
-                refreshed = getattr(appointment, "zoom_meeting", None)
                 new_meeting_id = (
-                    (refreshed.zoom_meeting_id or "").strip() if refreshed else ""
+                    (created_zoom.zoom_meeting_id or "").strip() if created_zoom else ""
                 )
                 if old_meeting_id and new_meeting_id and old_meeting_id != new_meeting_id:
                     delete_zoom_meeting(old_meeting_id)

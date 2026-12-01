@@ -51,6 +51,28 @@ def lock_counselor_scheduling_day(*, counselor_id, scheduled_at) -> None:
     )
 
 
+# 대면 캠퍼스 잠금(1482182739)과 다른 네임스페이스. 호스트 풀 전체 1개 키.
+_REMOTE_ZOOM_HOST_LOCK_NAMESPACE = 1482182741
+_REMOTE_ZOOM_HOST_LOCK_KEY = 1
+
+
+def lock_remote_zoom_host_pool() -> None:
+    """Zoom 호스트 풀 배정을 트랜잭션 끝까지 직렬화한다.
+
+    PostgreSQL은 pg_advisory_xact_lock을 쓴다. 그 날짜에 확정 예약이 없어도
+    두 건의 동시 확정이 같은 호스트를 받지 않는다. SQLite에서는 아무 일도 하지 않는다.
+    """
+    from django.db import connection
+
+    if connection.vendor != "postgresql":
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, %s)",
+            [_REMOTE_ZOOM_HOST_LOCK_NAMESPACE, _REMOTE_ZOOM_HOST_LOCK_KEY],
+        )
+
+
 def acquire_scheduling_locks(*, counselor_id, scheduled_at) -> None:
     lock_remote_scheduling_day(scheduled_at=scheduled_at)
     lock_counselor_scheduling_day(counselor_id=counselor_id, scheduled_at=scheduled_at)
