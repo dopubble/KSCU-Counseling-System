@@ -295,6 +295,7 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
     raw_id_fields = ("case", "client", "counselor")
     ordering = ("-scheduled_at",)
     date_hierarchy = "scheduled_at"
+    add_form_template = "admin/scheduling/appointment/add_form.html"
 
     @transaction.atomic
     def save_model(self, request, obj, form, change):
@@ -371,3 +372,72 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
         if self._admin_save_blocked(request):
             return HttpResponseRedirect(request.path)
         return super().response_change(request, obj)
+
+    def get_urls(self):
+        urls = super().get_urls()
+        extra = [
+            path(
+                "case-booking-defaults/",
+                self.admin_site.admin_view(self.case_booking_defaults_view),
+                name="scheduling_appointment_case_booking_defaults",
+            ),
+        ]
+        return extra + urls
+
+    def case_booking_defaults_view(self, request):
+        """예약 추가 화면 전용. 사례의 상담사·내담자·장소를 조회만 한다."""
+
+        def _json(payload, status=200):
+            response = JsonResponse(payload, status=status)
+            response["Cache-Control"] = "no-store"
+            return response
+
+        if request.method != "GET":
+            return _json({"ok": False, "error": "조회만 가능합니다."}, status=405)
+        if not self.has_add_permission(request):
+            return _json(
+                {"ok": False, "error": "예약 추가 권한이 없습니다."},
+                status=403,
+            )
+
+        case_id = (request.GET.get("case") or "").strip()
+        if not case_id:
+            return _json({"ok": False, "error": "사례를 선택해 주세요."}, status=400)
+
+        from django.core.exceptions import ValidationError
+
+        from apps.scheduling.in_person_room_capacity import (
+            campus_for_new_in_person_booking,
+        )
+
+        try:
+            case = (
+                Case.objects.select_related("counselor", "client")
+                .filter(pk=case_id)
+                .first()
+            )
+        except (ValidationError, ValueError):
+            case = None
+        if case is None:
+            return _json(
+                {"ok": False, "error": "사례 정보를 불러오지 못했습니다."},
+                status=404,
+            )
+
+        raw_session = (request.GET.get("session_number") or "").strip()
+        counselor = case.counselor
+        client = case.client
+        return _json(
+            {
+                "ok": True,
+                "case_id": str(case.pk),
+                "counselor_id": str(counselor.pk) if counselor else "",
+                "counselor_label": str(counselor) if counselor else "",
+                "client_id": str(client.pk) if client else "",
+                "client_label": str(client) if client else "",
+                "in_person_campus": campus_for_new_in_person_booking(
+                    case, raw_session
+                ),
+                "session_number": raw_session,
+            }
+        )

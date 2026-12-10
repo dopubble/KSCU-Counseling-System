@@ -1,0 +1,12 @@
+{% extends "admin/change_form.html" %}
+{% load static %}
+
+{% block admin_change_form_document_ready %}
+{{ block.super }}
+<script
+    id="appointment-add-defaults-script"
+    src="{% static 'scheduling/admin_appointment_add.js' %}"
+    data-page="add"
+    data-defaults-url="{% url 'admin:scheduling_appointment_case_booking_defaults' %}"
+></script>
+{% endblock %}
