@@ -50,11 +50,15 @@ def admin_calendar_event_title(
     is_remote: bool,
     campus=None,
     include_campus: bool = False,
+    floor_marker: str = "",
 ) -> str:
     """관리자 제목은 `이름(N회차)`이고, 대면에만 `/종로` 또는 `/구로`를 붙인다."""
     session_label = f"{session_number}회차" if session_number else "회차 미지정"
     if include_campus and not is_remote:
-        session_label = f"{session_label}/{admin_calendar_campus_short(campus)}"
+        campus_short = admin_calendar_campus_short(campus)
+        if floor_marker and campus_short == "구로":
+            campus_short = f"{campus_short} {floor_marker}"
+        session_label = f"{session_label}/{campus_short}"
     name = client_name or "내담자"
     if include_campus:
         return f"{name}({session_label})"
@@ -523,6 +527,12 @@ def _serialize_event_row(row: dict[str, Any]) -> dict[str, Any]:
             "is_mock": str(row.get("id", "")).startswith("mock-"),
         },
     }
+    floor_marker = (row.get("in_person_floor_marker") or "").strip()
+    location_label = payload["extendedProps"]["location_label"]
+    if floor_marker and "구로" in location_label:
+        payload["extendedProps"]["counseling_method_detail_label"] = (
+            f"대면(구로 {floor_marker})"
+        )
     if calendar_gcal_ui_enabled():
         payload["textColor"] = colors.get("text", GCAL_EVENT_TEXT)
         payload["classNames"] = ["gcal-event-block"]
@@ -589,6 +599,8 @@ def build_calendar_events(
             list(appointments)
         ).items()
     }
+    from apps.scheduling.in_person_floor_display import guro_in_person_floor_marker
+
     events: list[dict[str, Any]] = []
 
     for apt, interval in zip(appointments, intervals, strict=True):
@@ -631,6 +643,7 @@ def build_calendar_events(
                     zoom_account_kind=account_kind,
                 )
 
+            floor_marker = "" if is_remote else guro_in_person_floor_marker(apt)
             row = {
                 "id": str(apt.id),
                 "title": admin_calendar_event_title(
@@ -639,6 +652,7 @@ def build_calendar_events(
                     is_remote=is_remote,
                     campus=apt.in_person_campus,
                     include_campus=include_campus_in_title,
+                    floor_marker=floor_marker,
                 ),
                 "start": interval.start.isoformat(),
                 "end": interval.end.isoformat(),
@@ -654,6 +668,7 @@ def build_calendar_events(
                 "zoom_url": zoom_url,
                 "counseling_method": apt.case.counseling_method,
                 "in_person_campus": apt.in_person_campus,
+                "in_person_floor_marker": floor_marker,
                 "status": apt.status,
                 "case_number": apt.case.case_number,
             }

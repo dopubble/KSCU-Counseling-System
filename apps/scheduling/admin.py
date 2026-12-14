@@ -25,9 +25,11 @@ from .models import (
     AppointmentStatus,
     AvailabilityException,
     CounselorAvailability,
+    InPersonFloorLabel,
     RemoteZoomSchedulingSettings,
 )
-from .in_person_room_capacity import ensure_in_person_room_capacity
+from .constants import IN_PERSON_CAMPUS_GURO
+from .in_person_room_capacity import ensure_in_person_room_capacity, normalize_in_person_campus
 from .services import AppointmentServiceError, confirm_appointment_with_zoom
 from .utils import ZoomAPIError, ZoomNotConfiguredError, verify_zoom_host_emails
 
@@ -276,6 +278,38 @@ class AvailabilityExceptionAdmin(admin.ModelAdmin):
     list_filter = ("is_available",)
 
 
+class AppointmentAdminForm(forms.ModelForm):
+    class Meta:
+        model = Appointment
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields.get("in_person_floor_label")
+        if field is None:
+            return
+        field.required = False
+        field.choices = [
+            ("", "기본값(별도 지정 없음)"),
+            (InPersonFloorLabel.FLOOR_1, "1층"),
+            (InPersonFloorLabel.B1, "B1"),
+        ]
+
+    def clean(self):
+        cleaned = super().clean()
+        if "in_person_floor_label" not in self.fields:
+            return cleaned
+        floor = (cleaned.get("in_person_floor_label") or "").strip()
+        case = cleaned.get("case")
+        campus = normalize_in_person_campus(cleaned.get("in_person_campus"))
+        method = getattr(case, "counseling_method", "")
+        if floor and (
+            method != CounselingMethod.IN_PERSON or campus != IN_PERSON_CAMPUS_GURO
+        ):
+            cleaned["in_person_floor_label"] = ""
+        return cleaned
+
+
 @admin.register(Appointment)
 class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
     list_display = (
@@ -292,10 +326,17 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
         "client__name",
         "counselor__name",
     )
+    form = AppointmentAdminForm
     raw_id_fields = ("case", "client", "counselor")
     ordering = ("-scheduled_at",)
     date_hierarchy = "scheduled_at"
     add_form_template = "admin/scheduling/appointment/add_form.html"
+
+    def get_exclude(self, request, obj=None):
+        excluded = super().get_exclude(request, obj)
+        if obj is None:
+            return list(excluded or []) + ["in_person_floor_label"]
+        return excluded
 
     @transaction.atomic
     def save_model(self, request, obj, form, change):

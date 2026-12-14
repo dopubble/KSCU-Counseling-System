@@ -1361,9 +1361,14 @@ class CaseSessionCard:
             AppointmentStatus.NO_SHOW,
         ):
             return ""
+        from apps.scheduling.in_person_floor_display import guro_in_person_floor_marker
         from apps.scheduling.in_person_room_capacity import in_person_campus_label
 
-        return in_person_campus_label(appointment.in_person_campus)
+        label = in_person_campus_label(appointment.in_person_campus)
+        marker = guro_in_person_floor_marker(appointment)
+        if marker:
+            return f"{label}({marker})"
+        return label
 
     @property
     def schedule_change_location_label(self) -> str:

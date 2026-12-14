@@ -16,6 +16,11 @@ class InPersonCampus(models.TextChoices):
     GURO = IN_PERSON_CAMPUS_GURO, "구로캠퍼스"
 
 
+class InPersonFloorLabel(models.TextChoices):
+    FLOOR_1 = "FLOOR_1", "1층"
+    B1 = "B1", "B1"
+
+
 class AppointmentStatus(models.TextChoices):
     PENDING = "PENDING", "대기"
     SCHEDULED = "SCHEDULED", "예약"
@@ -257,6 +262,14 @@ class Appointment(models.Model):
         default=InPersonCampus.JONGNO,
         blank=True,
         help_text="대면 예약의 캠퍼스. 비어 있으면 종로캠퍼스입니다. 비대면 예약에는 사용하지 않습니다.",
+    )
+    in_person_floor_label = models.CharField(
+        "상담 장소 세부 표시",
+        max_length=20,
+        choices=InPersonFloorLabel.choices,
+        blank=True,
+        default="",
+        help_text="구로캠퍼스 대면 예약의 화면 표시에만 사용합니다. 실제 상담 장소와 예약 정원은 바꾸지 않습니다.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

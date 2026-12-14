@@ -99,6 +99,9 @@
         if ((props.counseling_method || "") === "REMOTE") {
             return "비대면";
         }
+        if (props.counseling_method_detail_label) {
+            return props.counseling_method_detail_label;
+        }
         const location = props.location_label || "";
         if (location.indexOf("구로") !== -1) {
             return "대면(구로)";
