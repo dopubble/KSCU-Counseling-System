@@ -247,7 +247,7 @@ class CounselorTrainingProgressTests(TestCase):
             Appointment._meta.get_field("duration_minutes").default,
             DEFAULT_APPOINTMENT_DURATION_MINUTES,
         )
-        self.assertEqual(DEFAULT_ZOOM_HOST_BUFFER_MINUTES, 30)
+        self.assertEqual(DEFAULT_ZOOM_HOST_BUFFER_MINUTES, 10)
 
     def test_counseling_experience_uses_assigned_sessions_including_early_closure(self):
         active = _create_case(

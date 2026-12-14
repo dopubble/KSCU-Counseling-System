@@ -281,3 +281,103 @@ class RemoteZoomCapacityPolicyTests(TestCase):
             calendar_picker=True,
         )
         self.assertTrue(form.is_valid(), form.errors)
+
+
+@override_settings(ZOOM_LICENSED_USERS="host1@example.com,host2@example.com")
+class RemoteBufferTenMinuteBoundaryTests(TestCase):
+    """기본 여유 10분이면 19:00 상담 종료 시각과 20:00 시작은 겹치지 않는다."""
+
+    def setUp(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        seoul = ZoneInfo("Asia/Seoul")
+        self.at_19 = datetime(2026, 12, 15, 19, 0, tzinfo=seoul)
+        self.at_20 = datetime(2026, 12, 15, 20, 0, tzinfo=seoul)
+        self.counselor_a = _create_counselor("19시상담사")
+        self.counselor_b = _create_counselor("20시상담사")
+        self.counselor_c = _create_counselor("추가상담사")
+
+    def test_default_buffer_is_10_and_env_override_wins(self):
+        from django.conf import settings
+
+        from apps.reports.appointment_calendar import get_zoom_host_buffer_minutes
+        from apps.scheduling.constants import DEFAULT_ZOOM_HOST_BUFFER_MINUTES
+
+        self.assertEqual(DEFAULT_ZOOM_HOST_BUFFER_MINUTES, 10)
+        self.assertEqual(settings.ZOOM_HOST_BUFFER_MINUTES, 10)
+        self.assertEqual(get_zoom_host_buffer_minutes(), 10)
+        with override_settings(ZOOM_HOST_BUFFER_MINUTES=30):
+            self.assertEqual(get_zoom_host_buffer_minutes(), 30)
+
+    def test_19_then_20_is_available_and_second_19_fits_beside_existing_20(self):
+        from apps.scheduling.booking_slots import counselor_has_overlapping_appointment
+
+        case_19 = _create_remote_case(
+            _create_client("기존19내담"), self.counselor_a, "B19"
+        )
+        case_20 = _create_remote_case(
+            _create_client("기존20내담"), self.counselor_b, "B20"
+        )
+        _create_confirmed_remote(case_19, scheduled_at=self.at_19)
+        _create_confirmed_remote(case_20, scheduled_at=self.at_20)
+
+        self.assertTrue(
+            is_remote_zoom_slot_available(
+                scheduled_at=self.at_20,
+                duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+                exclude_appointment_id=case_20.appointments.get().pk,
+            )
+        )
+        self.assertEqual(
+            count_buffer_overlapping_confirmed_remote(
+                scheduled_at=self.at_19,
+                duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            ),
+            1,
+        )
+        self.assertTrue(
+            is_remote_zoom_slot_available(
+                scheduled_at=self.at_19,
+                duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            )
+        )
+        self.assertTrue(
+            counselor_has_overlapping_appointment(
+                self.counselor_a.pk,
+                self.at_19,
+                DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            )
+        )
+
+    @override_settings(ZOOM_HOST_BUFFER_MINUTES=30)
+    def test_30_minute_buffer_still_blocks_19_when_20_is_booked(self):
+        case_19 = _create_remote_case(
+            _create_client("버퍼30-19"), self.counselor_a, "C19"
+        )
+        case_20 = _create_remote_case(
+            _create_client("버퍼30-20"), self.counselor_b, "C20"
+        )
+        _create_confirmed_remote(case_19, scheduled_at=self.at_19)
+        _create_confirmed_remote(case_20, scheduled_at=self.at_20)
+        self.assertFalse(
+            is_remote_zoom_slot_available(
+                scheduled_at=self.at_19,
+                duration_minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES,
+            )
+        )
+
+    def test_admin_buffer_help_follows_effective_setting(self):
+        from apps.scheduling.admin import RemoteZoomSchedulingSettingsForm
+
+        form = RemoteZoomSchedulingSettingsForm()
+        self.assertIn(
+            "상담 50분+버퍼 10분(60분)",
+            form.fields["simultaneous_session_capacity"].help_text,
+        )
+        with override_settings(ZOOM_HOST_BUFFER_MINUTES=30):
+            overridden = RemoteZoomSchedulingSettingsForm()
+        self.assertIn(
+            "상담 50분+버퍼 30분(80분)",
+            overridden.fields["simultaneous_session_capacity"].help_text,
+        )

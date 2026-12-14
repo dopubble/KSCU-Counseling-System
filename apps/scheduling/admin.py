@@ -150,6 +150,22 @@ class RemoteZoomSchedulingSettingsForm(forms.ModelForm):
             ),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields.get("simultaneous_session_capacity")
+        if field is None:
+            return
+        from apps.reports.appointment_calendar import get_zoom_host_buffer_minutes
+        from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
+
+        buffer = get_zoom_host_buffer_minutes()
+        session_minutes = DEFAULT_APPOINTMENT_DURATION_MINUTES
+        field.help_text = (
+            "Licensed Zoom 호스트 수 이하로 설정. "
+            f"실제 예약 차단은 상담 {session_minutes}분+버퍼 {buffer}분"
+            f"({session_minutes + buffer}분) 겹침 기준으로 적용됩니다."
+        )
+
     def clean_licensed_user_emails(self):
         raw = self.cleaned_data.get("licensed_user_emails") or ""
         emails, parse_errors = parse_licensed_user_email_lines(raw)
