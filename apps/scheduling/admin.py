@@ -25,11 +25,10 @@ from .models import (
     AppointmentStatus,
     AvailabilityException,
     CounselorAvailability,
-    InPersonFloorLabel,
     RemoteZoomSchedulingSettings,
 )
-from .constants import IN_PERSON_CAMPUS_GURO
-from .in_person_room_capacity import ensure_in_person_room_capacity, normalize_in_person_campus
+from .in_person_floor_display import normalize_place_display_text
+from .in_person_room_capacity import ensure_in_person_room_capacity
 from .services import AppointmentServiceError, confirm_appointment_with_zoom
 from .utils import ZoomAPIError, ZoomNotConfiguredError, verify_zoom_host_emails
 
@@ -302,26 +301,21 @@ class AppointmentAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         field = self.fields.get("in_person_floor_label")
-        if field is None:
+        if field is None or self.is_bound:
             return
-        field.required = False
-        field.choices = [
-            ("", "기본값(별도 지정 없음)"),
-            (InPersonFloorLabel.FLOOR_1, "1층"),
-            (InPersonFloorLabel.B1, "B1"),
-        ]
+        shown = normalize_place_display_text(self.initial.get("in_person_floor_label"))
+        if shown != (self.initial.get("in_person_floor_label") or ""):
+            self.initial["in_person_floor_label"] = shown
+
+    def clean_in_person_floor_label(self):
+        return normalize_place_display_text(self.cleaned_data.get("in_person_floor_label"))
 
     def clean(self):
         cleaned = super().clean()
         if "in_person_floor_label" not in self.fields:
             return cleaned
-        floor = (cleaned.get("in_person_floor_label") or "").strip()
         case = cleaned.get("case")
-        campus = normalize_in_person_campus(cleaned.get("in_person_campus"))
-        method = getattr(case, "counseling_method", "")
-        if floor and (
-            method != CounselingMethod.IN_PERSON or campus != IN_PERSON_CAMPUS_GURO
-        ):
+        if getattr(case, "counseling_method", "") != CounselingMethod.IN_PERSON:
             cleaned["in_person_floor_label"] = ""
         return cleaned
 

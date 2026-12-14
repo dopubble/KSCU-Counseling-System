@@ -163,16 +163,19 @@
     function mobileEventContent(arg) {
         const timeText = (arg.timeText || "").trim();
         const title = arg.event.title || "";
-        const timeHtml = timeText
-            ? `<div class="fc-mobile-event-time">${timeText}</div>`
-            : "";
-        return {
-            html:
-                `<div class="fc-mobile-event">` +
-                `${timeHtml}` +
-                `<div class="fc-mobile-event-title">${title}</div>` +
-                `</div>`,
-        };
+        const root = document.createElement("div");
+        root.className = "fc-mobile-event";
+        if (timeText) {
+            const timeEl = document.createElement("div");
+            timeEl.className = "fc-mobile-event-time";
+            timeEl.textContent = timeText;
+            root.appendChild(timeEl);
+        }
+        const titleEl = document.createElement("div");
+        titleEl.className = "fc-mobile-event-title";
+        titleEl.textContent = title;
+        root.appendChild(titleEl);
+        return { domNodes: [root] };
     }
 
     function headerToolbarForViewport() {
