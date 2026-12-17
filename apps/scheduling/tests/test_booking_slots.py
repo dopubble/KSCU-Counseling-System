@@ -161,6 +161,118 @@ class BookingSlotsTests(TestCase):
         labels = [slot.label for slot in slots]
         self.assertTrue(any(label.startswith("09:00") for label in labels))
 
+    def test_public_slots_include_morning_and_late_night_but_not_outside_window(self):
+        in_person = self._create_case(CounselingMethod.IN_PERSON)
+        remote = Case.objects.get(pk=self._create_case(CounselingMethod.REMOTE).pk)
+        remote.case_number = "CASE-REMOTE-HOURS"
+        remote.save(update_fields=["case_number"])
+
+        for case in (in_person, remote):
+            labels = [
+                slot.label
+                for slot in build_booking_slots_for_date(case=case, on_date=self.on_date)
+            ]
+            starts = [label.split(" ")[0] for label in labels]
+            self.assertIn("08:00", starts)
+            self.assertIn("08:30", starts)
+            self.assertIn("21:00", starts)
+            self.assertIn("21:30", starts)
+            self.assertIn("22:00", starts)
+            self.assertIn("22:30", starts)
+            self.assertIn("23:00", starts)
+            self.assertNotIn("07:30", starts)
+            self.assertNotIn("23:30", starts)
+            self.assertTrue(any(label.startswith("23:00") and label.endswith("23:50") for label in labels))
+
+    def test_request_accepts_morning_in_person_and_late_remote_without_changing_duration(self):
+        tz = local_timezone()
+        morning = timezone.make_aware(datetime.combine(self.on_date, time(8, 0)), tz)
+        night = timezone.make_aware(datetime.combine(self.on_date, time(23, 0)), tz)
+        in_person = self._create_case(CounselingMethod.IN_PERSON)
+        remote = self._create_case(CounselingMethod.REMOTE)
+        remote.case_number = "CASE-REMOTE-SAVE"
+        remote.save(update_fields=["case_number"])
+
+        morning_row = create_appointment_request(
+            case=in_person,
+            client=self.client_user,
+            scheduled_at=morning,
+            notify=False,
+        )
+        night_row = create_appointment_request(
+            case=remote,
+            client=self.client_user,
+            scheduled_at=night,
+            notify=False,
+        )
+        self.assertEqual(morning_row.duration_minutes, 50)
+        self.assertEqual(night_row.duration_minutes, 50)
+        self.assertEqual(timezone.localtime(morning_row.scheduled_at).strftime("%H:%M"), "08:00")
+        self.assertEqual(timezone.localtime(night_row.scheduled_at).strftime("%H:%M"), "23:00")
+
+    def test_23_00_remote_buffer_ends_at_next_midnight_and_does_not_block_next_morning(self):
+        from apps.reports.appointment_calendar import intervals_conflict_with_buffer
+        from apps.scheduling.zoom_capacity import count_buffer_overlapping_confirmed_remote
+
+        tz = local_timezone()
+        start = timezone.make_aware(datetime.combine(self.on_date, time(23, 0)), tz)
+        end = start + timedelta(minutes=50)
+        buffered_end = timezone.localtime(end + timedelta(minutes=10))
+        self.assertEqual(buffered_end.hour, 0)
+        self.assertEqual(buffered_end.minute, 0)
+        self.assertEqual(buffered_end.date(), self.on_date + timedelta(days=1))
+
+        next_morning = timezone.make_aware(
+            datetime.combine(self.on_date + timedelta(days=1), time(8, 0)),
+            tz,
+        )
+        earlier = timezone.make_aware(datetime.combine(self.on_date, time(22, 0)), tz)
+        self.assertFalse(
+            intervals_conflict_with_buffer(
+                start,
+                end,
+                next_morning,
+                next_morning + timedelta(minutes=50),
+                buffer_minutes=10,
+            )
+        )
+        self.assertFalse(
+            intervals_conflict_with_buffer(
+                earlier,
+                earlier + timedelta(minutes=50),
+                start,
+                end,
+                buffer_minutes=10,
+            )
+        )
+
+        case = self._create_case(CounselingMethod.REMOTE)
+        case.case_number = "CASE-MIDNIGHT"
+        case.save(update_fields=["case_number"])
+        Appointment.objects.create(
+            case=case,
+            counselor=case.counselor,
+            client=case.client,
+            scheduled_at=start,
+            duration_minutes=50,
+            status=AppointmentStatus.CONFIRMED,
+            confirmed_at=timezone.now(),
+        )
+        self.assertEqual(
+            count_buffer_overlapping_confirmed_remote(
+                scheduled_at=next_morning,
+                duration_minutes=50,
+            ),
+            0,
+        )
+        self.assertEqual(
+            count_buffer_overlapping_confirmed_remote(
+                scheduled_at=earlier,
+                duration_minutes=50,
+            ),
+            0,
+        )
+
     def _add_weekday_availability(self, start: time, end: time) -> None:
         for day in range(5):
             CounselorAvailability.objects.create(
@@ -309,7 +421,7 @@ class BookingSlotsTests(TestCase):
 
     def test_partial_block_keeps_earlier_slots_and_the_date(self):
         friday = self._next_weekday(4)
-        self._block_weekday(4, time(17, 0), time(22, 0))
+        self._block_weekday(4, time(17, 0), time(23, 50))
         case = self._create_case(CounselingMethod.REMOTE)
 
         morning, _message = is_counselor_slot_available(
@@ -356,7 +468,7 @@ class BookingSlotsTests(TestCase):
 
     def test_full_day_block_disables_date_only_when_no_slot_remains(self):
         wednesday = self._next_weekday(2)
-        self._block_weekday(2, time(8, 0), time(22, 0))
+        self._block_weekday(2, time(8, 0), time(23, 50))
         case = self._create_case(CounselingMethod.REMOTE)
 
         available, message = is_counselor_slot_available(
@@ -463,11 +575,18 @@ class IntervalSlotStartsTests(TestCase):
         labels = [dt.strftime("%H:%M") for dt in starts]
 
         self.assertEqual(BOOKING_SLOT_INTERVAL_MINUTES, 30)
+        self.assertEqual(labels[0], "08:00")
+        self.assertIn("08:30", labels)
         self.assertIn("09:00", labels)
         self.assertIn("09:30", labels)
         self.assertIn("17:30", labels)
         self.assertIn("21:00", labels)
-        self.assertNotIn("21:30", labels)
+        self.assertIn("21:30", labels)
+        self.assertIn("22:00", labels)
+        self.assertIn("22:30", labels)
+        self.assertEqual(labels[-1], "23:00")
+        self.assertNotIn("07:30", labels)
+        self.assertNotIn("23:30", labels)
 
         for index in range(1, len(starts)):
             delta = starts[index] - starts[index - 1]
@@ -475,10 +594,10 @@ class IntervalSlotStartsTests(TestCase):
 
         last = starts[-1]
         end_boundary = timezone.make_aware(
-            datetime.combine(on_date, time(22, 0)),
+            datetime.combine(on_date, time(23, 50)),
             local_timezone(),
         )
-        self.assertLessEqual(
+        self.assertEqual(
             last + timedelta(minutes=DEFAULT_APPOINTMENT_DURATION_MINUTES),
             end_boundary,
         )

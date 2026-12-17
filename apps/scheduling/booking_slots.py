@@ -22,6 +22,7 @@ from apps.scheduling.availability import (
 )
 from apps.scheduling.constants import (
     BOOKING_SLOT_END_HOUR,
+    BOOKING_SLOT_END_MINUTE,
     BOOKING_SLOT_INTERVAL_MINUTES,
     BOOKING_SLOT_START_HOUR,
     DEFAULT_APPOINTMENT_DURATION_MINUTES,
@@ -82,12 +83,12 @@ def _slot_label(start: datetime, end: datetime) -> str:
 
 
 def interval_slot_starts(on_date: date) -> list[datetime]:
-    """09:00~22:00 — BOOKING_SLOT_INTERVAL_MINUTES 간격 시작 (기본 상담 시간 내 종료)."""
+    """08:00~23:50 — BOOKING_SLOT_INTERVAL_MINUTES 간격 시작 (기본 상담 시간 내 종료)."""
     tz = local_timezone()
     slots: list[datetime] = []
     duration = DEFAULT_APPOINTMENT_DURATION_MINUTES
     end_boundary = timezone.make_aware(
-        datetime.combine(on_date, time(BOOKING_SLOT_END_HOUR, 0)),
+        datetime.combine(on_date, time(BOOKING_SLOT_END_HOUR, BOOKING_SLOT_END_MINUTE)),
         tz,
     )
     day_start = timezone.make_aware(

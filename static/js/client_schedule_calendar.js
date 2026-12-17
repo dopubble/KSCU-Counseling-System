@@ -5,8 +5,9 @@
     "use strict";
 
     const BOOKING_SLOT_INTERVAL_MINUTES = 30;
-    const BOOKING_SLOT_START_HOUR = 9;
-    const BOOKING_SLOT_END_HOUR = 22;
+    const BOOKING_SLOT_START_HOUR = 8;
+    const BOOKING_SLOT_END_HOUR = 23;
+    const BOOKING_SLOT_END_MINUTE = 50;
     const DEFAULT_APPOINTMENT_DURATION_MINUTES = 50;
 
     function isOnBookingSlotGrid(date) {
@@ -221,7 +222,7 @@
             date.getMonth(),
             date.getDate(),
             BOOKING_SLOT_END_HOUR,
-            0,
+            BOOKING_SLOT_END_MINUTE,
             0,
             0
         );
@@ -240,6 +241,17 @@
             cursor = new Date(cursor.getTime() + BOOKING_SLOT_INTERVAL_MINUTES * 60 * 1000);
         }
         return starts;
+    }
+
+    function isPublicBookingSlotStart(slotStart) {
+        const starts = bookingSlotStarts(slotStart);
+        const target = slotStart.getTime();
+        for (let i = 0; i < starts.length; i++) {
+            if (starts[i].getTime() === target) {
+                return true;
+            }
+        }
+        return false;
     }
 
     function getAvailabilityWindowLabels(date, rules, blockedDates) {
@@ -275,7 +287,7 @@
         if (!slotStart) {
             return false;
         }
-        if (!isOnBookingSlotGrid(slotStart)) {
+        if (!isOnBookingSlotGrid(slotStart) || !isPublicBookingSlotStart(slotStart)) {
             return false;
         }
         const dateStr = formatISODate(slotStart);
