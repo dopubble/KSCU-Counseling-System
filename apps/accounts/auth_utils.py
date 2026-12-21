@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import wraps
 from urllib.parse import urlparse
 
@@ -9,6 +10,30 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.accounts.models import UserRole
+
+SESSION_IDLE_REFRESH_SKIP_ATTR = "_skip_session_idle_refresh"
+
+# 사례 상세 화면이 열어 둔 동안 주기적으로 호출하는 채팅 조회.
+# 권한 검사에서 뷰까지 도달하지 않아도 경로만으로 자동 요청을 구분한다.
+_BACKGROUND_SESSION_PATH = re.compile(
+    r"^/(?:client|counseling/counselor)/case/"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"/chat/(?:unread|messages)/$"
+)
+
+
+def mark_skip_session_idle_refresh(request) -> None:
+    setattr(request, SESSION_IDLE_REFRESH_SKIP_ATTR, True)
+
+
+def request_skips_session_idle_refresh(request) -> bool:
+    """자동 조회 요청이면 세션 만료 시각을 갱신하지 않는다."""
+    if getattr(request, SESSION_IDLE_REFRESH_SKIP_ATTR, False):
+        return True
+    path = getattr(request, "path", "") or ""
+    if path.startswith("/__debug__/"):
+        return True
+    return bool(_BACKGROUND_SESSION_PATH.match(path))
 
 
 def skip_session_save(view_func):
@@ -19,6 +44,7 @@ def skip_session_save(view_func):
 
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
+        mark_skip_session_idle_refresh(request)
         try:
             return view_func(request, *args, **kwargs)
         finally:
