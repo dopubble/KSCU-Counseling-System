@@ -1726,3 +1726,224 @@ class SupervisorDetailTargetCounselorTests(TestCase):
             ),
         )
         self.assertContains(listing, "나나나")
+
+
+class AdminTrainingProgressListApproveTests(TestCase):
+    def setUp(self):
+        self.admin = _user("목록승인관리@cert.example.com", "목록관리", UserRole.ADMIN)
+        self.counselor = _counselor("목록승인상담", cohort=41)
+        self.enrollment = TrainingEnrollment.objects.get(
+            counselor=self.counselor, cohort=41
+        )
+        self.case = _case(self.counselor, _client("목록승인내담"), "LIST-AP-1")
+        _journals(self.case, 2)
+        _submit(self.case)
+        self.approve_url = reverse(
+            "admin_panel:enrollment_training_certificate_approve",
+            kwargs={"enrollment_id": self.enrollment.pk},
+        )
+        self.list_url = reverse("admin_panel:training_progress")
+        self.detail_url = reverse(
+            "admin_panel:enrollment_training_progress_detail",
+            kwargs={"enrollment_id": self.enrollment.pk},
+        )
+
+    def test_list_approve_returns_to_selected_cohort_and_keeps_existing_rules(self):
+        listing = _http(self.admin).get(self.list_url, {"cohort": "41"})
+        self.assertContains(listing, "최종승인")
+        self.assertContains(listing, "계속하시겠습니까?")
+        self.assertNotIn("certificate_approval", listing.context["rows"][0])
+
+        approved = _http(self.admin).post(
+            self.approve_url,
+            {"return_to": "training_progress_list"},
+        )
+        self.assertEqual(approved.status_code, 302)
+        self.assertEqual(approved.url, f"{self.list_url}?cohort=41")
+        self.assertEqual(
+            TrainingCertificateApproval.objects.filter(
+                training_enrollment=self.enrollment
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            get_training_certificate_approval_status(
+                self.counselor, training_enrollment=self.enrollment
+            )["status"],
+            STATUS_APPROVED,
+        )
+
+        again = _http(self.admin).post(
+            self.approve_url,
+            {"return_to": "training_progress_list"},
+            follow=True,
+        )
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.context["selected_cohort"], 41)
+        self.assertEqual(
+            TrainingCertificateApproval.objects.filter(
+                training_enrollment=self.enrollment
+            ).count(),
+            1,
+        )
+
+        _journals(self.case, 1)
+        self.assertEqual(
+            get_training_certificate_approval_status(
+                self.counselor, training_enrollment=self.enrollment
+            )["status"],
+            STATUS_REAPPROVAL_REQUIRED,
+        )
+        reapproved = _http(self.admin).post(
+            self.approve_url,
+            {"return_to": "training_progress_list"},
+        )
+        self.assertEqual(reapproved.url, f"{self.list_url}?cohort=41")
+        self.assertEqual(
+            TrainingCertificateApproval.objects.filter(
+                training_enrollment=self.enrollment
+            ).count(),
+            2,
+        )
+        self.assertEqual(
+            get_training_certificate_approval_status(
+                self.counselor, training_enrollment=self.enrollment
+            )["status"],
+            STATUS_APPROVED,
+        )
+
+    def test_list_approve_rejects_zero_submitted_cases_and_stays_on_list(self):
+        empty = _counselor("목록제출없음", cohort=42)
+        enrollment = TrainingEnrollment.objects.get(counselor=empty, cohort=42)
+        url = reverse(
+            "admin_panel:enrollment_training_certificate_approve",
+            kwargs={"enrollment_id": enrollment.pk},
+        )
+        listing = _http(self.admin).get(self.list_url, {"cohort": "42"})
+        self.assertContains(listing, "disabled")
+        response = _http(self.admin).post(
+            url,
+            {"return_to": "training_progress_list"},
+            follow=True,
+        )
+        self.assertEqual(response.context["selected_cohort"], 42)
+        self.assertContains(response, MESSAGE_APPROVAL_REQUIRES_SUBMITTED_CASE)
+        self.assertFalse(
+            TrainingCertificateApproval.objects.filter(counselor=empty).exists()
+        )
+
+    def test_list_approve_requires_admin_and_csrf(self):
+        counselor_http = _http(self.counselor)
+        self.assertEqual(
+            counselor_http.post(
+                self.approve_url,
+                {"return_to": "training_progress_list"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(TrainingCertificateApproval.objects.count(), 0)
+
+        http = HttpClient(enforce_csrf_checks=True)
+        http.force_login(self.admin)
+        self.assertEqual(
+            http.post(
+                self.approve_url,
+                {"return_to": "training_progress_list"},
+            ).status_code,
+            403,
+        )
+        listing = http.get(self.list_url, {"cohort": "41"})
+        token = listing.cookies["csrftoken"].value
+        approved = http.post(
+            self.approve_url,
+            {
+                "csrfmiddlewaretoken": token,
+                "return_to": "training_progress_list",
+            },
+        )
+        self.assertEqual(approved.status_code, 302)
+        self.assertEqual(approved.url, f"{self.list_url}?cohort=41")
+        self.assertEqual(TrainingCertificateApproval.objects.count(), 1)
+
+    def test_detail_and_supervisor_approve_redirects_are_unchanged(self):
+        detail_approve = _http(self.admin).post(self.approve_url)
+        self.assertEqual(detail_approve.status_code, 302)
+        self.assertEqual(
+            detail_approve.url,
+            reverse(
+                "admin_panel:enrollment_training_progress_detail",
+                kwargs={"enrollment_id": self.enrollment.pk},
+            ),
+        )
+
+        other = _counselor("수퍼목록상담", cohort=43)
+        other_case = _case(other, _client("수퍼목록내담"), "LIST-SV-1")
+        _journals(other_case, 2)
+        _submit(other_case)
+        supervisor = _supervisor("목록수퍼@cert.example.com", "목록수퍼", [43])
+        supervisor_approve = reverse(
+            "supervisor:counselor_training_certificate_approve",
+            kwargs={"counselor_id": other.pk},
+        )
+        posted = _http(supervisor).post(
+            supervisor_approve,
+            {"return_to": "training_progress_list"},
+        )
+        self.assertEqual(posted.status_code, 302)
+        self.assertEqual(
+            posted.url,
+            reverse(
+                "supervisor:enrollment_training_progress_detail",
+                kwargs={
+                    "enrollment_id": TrainingEnrollment.objects.get(counselor=other).pk
+                },
+            ),
+        )
+
+    def test_list_approve_does_not_approve_the_other_enrollment(self):
+        second = TrainingEnrollment.objects.create(
+            counselor=self.counselor,
+            cohort=44,
+            status=TrainingEnrollmentStatus.ACTIVE,
+        )
+        second_case = Case.objects.create(
+            application=CounselingApplication.objects.create(
+                client=_client("다른기수승인내담"),
+                counseling_types=["진로상담"],
+                reason="test",
+                counseling_method=CounselingMethod.IN_PERSON,
+                status=ApplicationStatus.IN_PROGRESS,
+            ),
+            client=User.objects.get(name="다른기수승인내담"),
+            counselor=self.counselor,
+            case_number="LIST-AP-2",
+            counseling_method=CounselingMethod.IN_PERSON,
+            total_sessions=10,
+            remaining_sessions=10,
+            status=CaseStatus.ACTIVE,
+            training_enrollment=second,
+        )
+        _journals(second_case, 2)
+        _submit(second_case)
+
+        _http(self.admin).post(
+            self.approve_url,
+            {"return_to": "training_progress_list"},
+        )
+        self.assertEqual(
+            get_training_certificate_approval_status(
+                self.counselor, training_enrollment=self.enrollment
+            )["status"],
+            STATUS_APPROVED,
+        )
+        self.assertEqual(
+            get_training_certificate_approval_status(
+                self.counselor, training_enrollment=second
+            )["status"],
+            STATUS_UNAPPROVED,
+        )
+        self.assertFalse(
+            TrainingCertificateApproval.objects.filter(
+                training_enrollment=second
+            ).exists()
+        )

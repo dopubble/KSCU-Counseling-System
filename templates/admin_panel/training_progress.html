@@ -3,6 +3,26 @@
 
 {% block title %}수련현황{% endblock %}
 
+{% block extra_css %}
+<style>
+    .training-progress-name {
+        color: inherit;
+        text-decoration: none;
+    }
+    .training-progress-name:hover,
+    .training-progress-name:focus {
+        color: var(--kscu-primary);
+    }
+    .training-record-accordion > td {
+        background: #f8fafc;
+        border-top: 0;
+    }
+    .training-record-accordion .table {
+        background: #fff;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 {% page_header show_heading=False c1_label="대시보드" c1_url_name="admin_panel:dashboard" c1_icon="bi-speedometer2" c2_label="수련현황" %}
 <div class="site-page-heading mt-4">
@@ -51,6 +71,7 @@
                         <th scope="col" class="text-nowrap">수퍼비전</th>
                         <th scope="col" class="text-nowrap">사례보고서</th>
                         <th scope="col" class="text-nowrap">총 수련시간</th>
+                        <th scope="col" class="text-nowrap">수련확인증</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -58,9 +79,14 @@
                     <tr>
                         <td class="text-muted">{{ forloop.counter }}</td>
                         <td class="fw-semibold text-nowrap">
-                            <a href="{% url 'admin_panel:enrollment_training_progress_detail' row.enrollment.pk %}{% if selected_cohort %}?cohort={{ selected_cohort }}{% endif %}">
+                            <button type="button"
+                                    class="btn btn-link training-progress-name p-0 fw-semibold text-nowrap"
+                                    data-training-accordion="{{ row.enrollment.pk }}"
+                                    aria-expanded="false"
+                                    aria-controls="record-submission-{{ row.enrollment.pk }}">
                                 {{ row.counselor.name }}
-                            </a>
+                                <i class="bi bi-chevron-down ms-1" aria-hidden="true"></i>
+                            </button>
                         </td>
                         <td class="text-nowrap small"
                             title="상담사례 수입니다. 연결 {{ row.record_submission.linked_count }}건, 상담 진행 중 {{ row.record_submission.in_progress_count }}건, 종결 후 미제출 {{ row.record_submission.closed_unsubmitted_count }}건">
@@ -87,6 +113,65 @@
                             {{ row.display.case_report_label }}
                         </td>
                         <td class="text-nowrap fw-semibold">{{ row.display.training_time_label }}</td>
+                        <td class="text-nowrap">
+                            {% if row.record_submission.submitted_count %}
+                            <form method="post"
+                                  action="{% url 'admin_panel:enrollment_training_certificate_approve' row.enrollment.pk %}"
+                                  class="mb-0"
+                                  onsubmit="return confirm('{{ row.counselor.name|escapejs }} 상담사의 {{ selected_cohort }}기 수련확인증을 최종승인합니다. 계속하시겠습니까?');">
+                                {% csrf_token %}
+                                <input type="hidden" name="return_to" value="training_progress_list">
+                                <button type="submit" class="btn btn-sm btn-primary">최종승인</button>
+                            </form>
+                            {% else %}
+                            <button type="button" class="btn btn-sm btn-outline-secondary" disabled>최종승인</button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    <tr id="record-submission-{{ row.enrollment.pk }}"
+                        class="training-record-accordion d-none">
+                        <td colspan="10">
+                            <div class="py-2">
+                                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                                    <div>
+                                        <p class="fw-semibold mb-1">{{ row.counselor.name }} 상담기록 최종 제출</p>
+                                        <p class="text-muted small mb-0">{{ selected_cohort }}기 사례만 표시합니다. 최종 제출은 사례의 기록 제출 시각으로 판단합니다.</p>
+                                    </div>
+                                    <a href="{% url 'admin_panel:enrollment_training_progress_detail' row.enrollment.pk %}{% if selected_cohort %}?cohort={{ selected_cohort }}{% endif %}"
+                                       class="btn btn-sm btn-outline-secondary">상세관리</a>
+                                </div>
+                                <p class="mb-1">연결된 상담사례 {{ row.record_submission.linked_count }}건 · 최종 제출 완료 {{ row.record_submission.submitted_count }}건 · 미제출 {{ row.record_submission.unsubmitted_count }}건</p>
+                                <p class="text-muted small mb-3">미제출 중 상담 진행 중 {{ row.record_submission.in_progress_count }}건, 종결 후 미제출 {{ row.record_submission.closed_unsubmitted_count }}건{% if row.record_submission.other_unsubmitted_count %}, 그 외 미제출 {{ row.record_submission.other_unsubmitted_count }}건{% endif %}</p>
+                                {% if row.record_cases %}
+                                <div class="table-responsive">
+                                    <table class="table table-sm align-middle mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th scope="col">사례번호</th>
+                                                <th scope="col">내담자</th>
+                                                <th scope="col">사례 상태</th>
+                                                <th scope="col">제출 상태</th>
+                                                <th scope="col">제출 일시</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for item in row.record_cases %}
+                                            <tr>
+                                                <td class="font-monospace">{{ item.case.case_number }}</td>
+                                                <td>{{ item.case.client.name }}</td>
+                                                <td>{{ item.case.get_status_display }}</td>
+                                                <td class="{% if item.kind == 'submitted' %}text-success{% elif item.kind == 'closed_unsubmitted' %}text-warning{% endif %}">{{ item.label }}</td>
+                                                <td class="text-nowrap">{% if item.case.records_submitted_at %}{{ item.case.records_submitted_at|date:"Y-m-d H:i" }}{% else %}—{% endif %}</td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                {% else %}
+                                <p class="text-muted mb-0">이 기수에 연결된 상담사례가 없습니다.</p>
+                                {% endif %}
+                            </div>
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -96,4 +181,27 @@
 </div>
 <p class="text-muted small mb-0">총 {{ counselors_count }}명</p>
 {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    document.querySelectorAll("[data-training-accordion]").forEach(function (button) {
+        button.addEventListener("click", function () {
+            var panel = document.getElementById(button.getAttribute("aria-controls"));
+            if (!panel) {
+                return;
+            }
+            var expanded = button.getAttribute("aria-expanded") === "true";
+            button.setAttribute("aria-expanded", expanded ? "false" : "true");
+            panel.classList.toggle("d-none", expanded);
+            var icon = button.querySelector("i");
+            if (icon) {
+                icon.classList.toggle("bi-chevron-down", expanded);
+                icon.classList.toggle("bi-chevron-up", !expanded);
+            }
+        });
+    });
+})();
+</script>
 {% endblock %}

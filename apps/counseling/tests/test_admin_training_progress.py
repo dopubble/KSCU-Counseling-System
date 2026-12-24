@@ -242,27 +242,32 @@ class AdminTrainingProgressListTests(TestCase):
         self.assertContains(cohort_one, ">1</td>")
         self.assertContains(cohort_one, ">2</td>")
 
-    def test_name_links_to_detail_without_certificate_column(self):
+    def test_name_opens_accordion_and_detail_link_stays_available(self):
         response = self.http.get(self.url, {"cohort": "1"})
+        enrollment = TrainingEnrollment.objects.get(counselor=self.kim)
         detail = reverse(
             "admin_panel:enrollment_training_progress_detail",
-            kwargs={
-                "enrollment_id": TrainingEnrollment.objects.get(counselor=self.kim).pk
-            },
+            kwargs={"enrollment_id": enrollment.pk},
         )
         certificate = reverse(
             "admin_panel:counselor_training_certificate",
             kwargs={"counselor_id": self.kim.pk},
         )
         body = response.content.decode()
+        self.assertContains(response, "수련확인증")
+        self.assertContains(response, "최종승인")
+        self.assertContains(response, "상세관리")
+        self.assertIn(f'data-training-accordion="{enrollment.pk}"', body)
+        self.assertIn(f'id="record-submission-{enrollment.pk}"', body)
         self.assertIn(f'href="{detail}?cohort=1"', body)
-        self.assertRegex(
+        self.assertNotRegex(
             body,
             rf'href="{detail}\?cohort=1"[^>]*>\s*김상담\s*</a>',
         )
-        self.assertNotIn("수련확인증", body)
         self.assertNotIn(certificate, body)
         self.assertNotIn('target="_blank"', body)
+        self.assertNotIn("certificate_approval", response.context["rows"][0])
+        self.assertContains(response, "disabled")
 
     def test_empty_cohort_message(self):
         response = self.http.get(self.url, {"cohort": "99"})
@@ -731,6 +736,43 @@ class AdminTrainingRecordSubmissionTests(TestCase):
         self.assertContains(other_detail, "상담 진행 중")
         self.assertNotContains(other_detail, "CASE-SUB-DONE")
         self.assertNotContains(other_detail, "CASE-SUB-CLOSED")
+
+    def test_list_accordion_shows_only_selected_cohort_cases(self):
+        listing = self.http.get(
+            reverse("admin_panel:training_progress"), {"cohort": "8"}
+        )
+        self.assertEqual(listing.status_code, 200)
+        row = listing.context["rows"][0]
+        shown = {item["case"].case_number for item in row["record_cases"]}
+        self.assertEqual(
+            shown,
+            {
+                "CASE-SUB-OPEN",
+                "CASE-SUB-CLOSED",
+                "CASE-SUB-DONE",
+                "CASE-SUB-HOLD",
+            },
+        )
+        self.assertContains(listing, "CASE-SUB-DONE")
+        self.assertContains(listing, "최종 제출 완료")
+        self.assertContains(listing, "상담 진행 중")
+        self.assertContains(listing, "종결 · 미제출")
+        self.assertNotContains(listing, "CASE-SUB-OTHER")
+        self.assertNotContains(listing, "CASE-SUB-NONE")
+        self.assertNotIn("certificate_approval", row)
+        submitted_label = timezone.localtime(self.submitted_at).strftime("%Y-%m-%d %H:%M")
+        self.assertContains(listing, submitted_label)
+
+        other = self.http.get(
+            reverse("admin_panel:training_progress"), {"cohort": "9"}
+        )
+        other_row = other.context["rows"][0]
+        self.assertEqual(
+            {item["case"].case_number for item in other_row["record_cases"]},
+            {"CASE-SUB-OTHER"},
+        )
+        self.assertContains(other, "CASE-SUB-OTHER")
+        self.assertNotContains(other, "CASE-SUB-DONE")
 
 
 class CounselingExperienceMethodLabelTests(SimpleTestCase):

@@ -8,6 +8,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from apps.accounts.decorators import counselor_required, role_required, supervisor_required
@@ -141,7 +142,25 @@ def _progress_redirect(counselor, enrollment, *, legacy_name, enrollment_name):
     return redirect(legacy_name, counselor_id=counselor.pk)
 
 
-def _approve_and_redirect(request, counselor, *, legacy_name, enrollment_name, training_enrollment=None):
+def _admin_training_progress_list_redirect(request, enrollment):
+    """목록에서 보낸 관리자 승인만 해당 기수 목록으로 돌린다."""
+    if request.POST.get("return_to") != "training_progress_list":
+        return None
+    target = reverse("admin_panel:training_progress")
+    if enrollment is not None and enrollment.cohort:
+        return redirect(f"{target}?cohort={enrollment.cohort}")
+    return redirect(target)
+
+
+def _approve_and_redirect(
+    request,
+    counselor,
+    *,
+    legacy_name,
+    enrollment_name,
+    training_enrollment=None,
+    success_redirect=None,
+):
     enrollment = training_enrollment or _legacy_certificate_enrollment(counselor)
     try:
         approve_training_certificate(
@@ -151,6 +170,8 @@ def _approve_and_redirect(request, counselor, *, legacy_name, enrollment_name, t
         messages.error(request, exc.message)
     else:
         messages.success(request, "수련확인증을 승인했습니다.")
+    if success_redirect is not None:
+        return success_redirect
     return _progress_redirect(
         counselor,
         enrollment,
@@ -185,6 +206,7 @@ def admin_approve_enrollment_training_certificate(request, enrollment_id):
         legacy_name="admin_panel:counselor_training_progress_detail",
         enrollment_name="admin_panel:enrollment_training_progress_detail",
         training_enrollment=enrollment,
+        success_redirect=_admin_training_progress_list_redirect(request, enrollment),
     )
 
 

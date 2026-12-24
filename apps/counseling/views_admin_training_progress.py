@@ -213,6 +213,28 @@ def enrollment_record_submission(enrollment) -> dict:
     return {"summary": summary, "cases": items}
 
 
+def enrollment_record_submissions(enrollment_ids) -> dict:
+    """선택한 Enrollment의 사례를 한 번에 읽는다. 다른 기수 사례는 넣지 않는다."""
+    submissions = {enrollment_id: [] for enrollment_id in enrollment_ids}
+    if not enrollment_ids:
+        return submissions
+    cases = Case.objects.filter(training_enrollment_id__in=enrollment_ids).select_related(
+        "client"
+    )
+    for case in cases:
+        bucket = submissions.get(case.training_enrollment_id)
+        if bucket is None:
+            continue
+        bucket.append(
+            {
+                "case": case,
+                "kind": case_record_submission_kind(case),
+                "label": case_record_submission_label(case),
+            }
+        )
+    return submissions
+
+
 def legacy_training_enrollment_or_404(counselor):
     enrollment = resolve_legacy_counselor_training_enrollment(counselor)
     if enrollment is None:
@@ -277,9 +299,9 @@ def admin_training_progress(request):
     rows = []
     if selected_cohort is not None:
         entries = get_cohort_counselors_training_progress(selected_cohort)
-        summaries = record_submission_summaries(
-            [entry["enrollment"].pk for entry in entries]
-        )
+        enrollment_ids = [entry["enrollment"].pk for entry in entries]
+        summaries = record_submission_summaries(enrollment_ids)
+        submissions = enrollment_record_submissions(enrollment_ids)
         for entry in entries:
             rows.append(
                 {
@@ -289,6 +311,7 @@ def admin_training_progress(request):
                     "progress": entry["progress"],
                     "display": _list_display(entry["progress"]),
                     "record_submission": summaries[entry["enrollment"].pk],
+                    "record_cases": submissions[entry["enrollment"].pk],
                 }
             )
 
