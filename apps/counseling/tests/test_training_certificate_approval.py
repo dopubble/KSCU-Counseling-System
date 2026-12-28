@@ -1,5 +1,6 @@
 """수련확인증은 최종 제출 Case와 승인 hash를 기준으로 발급한다."""
 
+import re
 from datetime import datetime
 from unittest.mock import patch
 
@@ -1750,8 +1751,8 @@ class AdminTrainingProgressListApproveTests(TestCase):
 
     def test_list_approve_returns_to_selected_cohort_and_keeps_existing_rules(self):
         listing = _http(self.admin).get(self.list_url, {"cohort": "41"})
-        self.assertContains(listing, "최종승인")
-        self.assertContains(listing, "계속하시겠습니까?")
+        self.assertContains(listing, "승인관리")
+        self.assertNotContains(listing, ">최종승인</button>")
         self.assertNotIn("certificate_approval", listing.context["rows"][0])
 
         approved = _http(self.admin).post(
@@ -1820,7 +1821,14 @@ class AdminTrainingProgressListApproveTests(TestCase):
             kwargs={"enrollment_id": enrollment.pk},
         )
         listing = _http(self.admin).get(self.list_url, {"cohort": "42"})
-        self.assertContains(listing, "disabled")
+        self.assertContains(listing, "승인관리")
+        manage_buttons = re.findall(
+            r"<button[^>]*data-certificate-manage[^>]*>",
+            listing.content.decode(),
+        )
+        self.assertTrue(manage_buttons)
+        for button in manage_buttons:
+            self.assertNotIn("disabled", button)
         response = _http(self.admin).post(
             url,
             {"return_to": "training_progress_list"},
@@ -1947,3 +1955,164 @@ class AdminTrainingProgressListApproveTests(TestCase):
                 training_enrollment=second
             ).exists()
         )
+
+    def _status(self, enrollment):
+        return _http(self.admin).get(
+            reverse(
+                "admin_panel:enrollment_training_certificate_status",
+                kwargs={"enrollment_id": enrollment.pk},
+            )
+        )
+
+    def test_status_lookup_is_read_only_and_matches_existing_status(self):
+        before = TrainingCertificateApproval.objects.count()
+        response = self._status(self.enrollment)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["status"], STATUS_UNAPPROVED)
+        self.assertEqual(payload["action"], "approve")
+        self.assertEqual(payload["button_label"], "최종승인")
+        self.assertIn("최종승인합니다", payload["message"])
+        self.assertEqual(payload["cohort"], 41)
+        self.assertEqual(TrainingCertificateApproval.objects.count(), before)
+
+        empty = _counselor("상태제출없음", cohort=45)
+        blocked = self._status(TrainingEnrollment.objects.get(counselor=empty))
+        self.assertEqual(blocked.json()["action"], "blocked")
+        self.assertEqual(blocked.json()["button_label"], "")
+        self.assertEqual(
+            blocked.json()["message"], MESSAGE_APPROVAL_REQUIRES_SUBMITTED_CASE
+        )
+        self.assertFalse(TrainingCertificateApproval.objects.filter(counselor=empty).exists())
+
+        approved = _http(self.admin).post(
+            self.approve_url, {"return_to": "training_progress_list"}, follow=True
+        )
+        self.assertContains(approved, "수련확인증을 승인했습니다.")
+        self.assertEqual(approved.context["selected_cohort"], 41)
+        current = self._status(self.enrollment).json()
+        self.assertEqual(current["status"], STATUS_APPROVED)
+        self.assertEqual(current["action"], "revoke")
+        self.assertEqual(current["button_label"], "승인 취소")
+
+        revoked = _http(self.admin).post(
+            reverse(
+                "admin_panel:enrollment_training_certificate_revoke",
+                kwargs={"enrollment_id": self.enrollment.pk},
+            ),
+            {"return_to": "training_progress_list"},
+            follow=True,
+        )
+        self.assertContains(revoked, "수련확인증 승인을 취소했습니다.")
+        self.assertEqual(revoked.context["selected_cohort"], 41)
+        after_revoke = self._status(self.enrollment).json()
+        self.assertEqual(after_revoke["status"], STATUS_UNAPPROVED)
+        self.assertEqual(after_revoke["action"], "approve")
+        self.assertEqual(TrainingCertificateApproval.objects.count(), 1)
+        self.assertEqual(TrainingCertificateApprovalRevocation.objects.count(), 1)
+
+        again = _http(self.admin).post(
+            self.approve_url, {"return_to": "training_progress_list"}
+        )
+        self.assertEqual(again.url, f"{self.list_url}?cohort=41")
+        self.assertEqual(TrainingCertificateApproval.objects.count(), 2)
+        self.assertEqual(self._status(self.enrollment).json()["status"], STATUS_APPROVED)
+
+        duplicate = _http(self.admin).post(
+            self.approve_url, {"return_to": "training_progress_list"}
+        )
+        self.assertEqual(duplicate.status_code, 302)
+        self.assertEqual(TrainingCertificateApproval.objects.count(), 2)
+
+        _journals(self.case, 1)
+        reapproval = self._status(self.enrollment).json()
+        self.assertEqual(reapproval["status"], STATUS_REAPPROVAL_REQUIRED)
+        self.assertEqual(reapproval["action"], "reapprove")
+        self.assertEqual(reapproval["button_label"], "재승인")
+
+    def test_status_lookup_does_not_mix_other_enrollment(self):
+        second = TrainingEnrollment.objects.create(
+            counselor=self.counselor,
+            cohort=46,
+            status=TrainingEnrollmentStatus.ACTIVE,
+        )
+        second_case = Case.objects.create(
+            application=CounselingApplication.objects.create(
+                client=_client("상태다른기수"),
+                counseling_types=["진로상담"],
+                reason="test",
+                counseling_method=CounselingMethod.IN_PERSON,
+                status=ApplicationStatus.IN_PROGRESS,
+            ),
+            client=User.objects.get(name="상태다른기수"),
+            counselor=self.counselor,
+            case_number="LIST-ST-2",
+            counseling_method=CounselingMethod.IN_PERSON,
+            total_sessions=10,
+            remaining_sessions=10,
+            status=CaseStatus.ACTIVE,
+            training_enrollment=second,
+        )
+        _journals(second_case, 2)
+        _submit(second_case)
+        _http(self.admin).post(
+            self.approve_url, {"return_to": "training_progress_list"}
+        )
+        first = self._status(self.enrollment).json()
+        other = self._status(second).json()
+        self.assertEqual(first["status"], STATUS_APPROVED)
+        self.assertEqual(first["cohort"], 41)
+        self.assertEqual(other["status"], STATUS_UNAPPROVED)
+        self.assertEqual(other["cohort"], 46)
+        self.assertEqual(other["action"], "approve")
+
+    def test_status_lookup_requires_admin_and_popup_cancel_changes_nothing(self):
+        before = TrainingCertificateApproval.objects.count()
+        self.assertEqual(self._status(self.enrollment).status_code, 200)
+        self.assertEqual(TrainingCertificateApproval.objects.count(), before)
+        self.assertEqual(TrainingCertificateApprovalRevocation.objects.count(), 0)
+
+        self.assertEqual(
+            _http(self.counselor).get(
+                reverse(
+                    "admin_panel:enrollment_training_certificate_status",
+                    kwargs={"enrollment_id": self.enrollment.pk},
+                )
+            ).status_code,
+            403,
+        )
+        supervisor = _supervisor("상태수퍼@cert.example.com", "상태수퍼", [41])
+        self.assertEqual(
+            _http(supervisor).get(
+                reverse(
+                    "admin_panel:enrollment_training_certificate_status",
+                    kwargs={"enrollment_id": self.enrollment.pk},
+                )
+            ).status_code,
+            403,
+        )
+
+        http = HttpClient(enforce_csrf_checks=True)
+        http.force_login(self.admin)
+        self.assertEqual(
+            http.post(
+                reverse(
+                    "admin_panel:enrollment_training_certificate_revoke",
+                    kwargs={"enrollment_id": self.enrollment.pk},
+                ),
+                {"return_to": "training_progress_list"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(TrainingCertificateApproval.objects.count(), before)
+
+    def test_detail_revoke_without_return_to_stays_on_detail(self):
+        _http(self.admin).post(self.approve_url)
+        detail_revoke = _http(self.admin).post(
+            reverse(
+                "admin_panel:enrollment_training_certificate_revoke",
+                kwargs={"enrollment_id": self.enrollment.pk},
+            )
+        )
+        self.assertEqual(detail_revoke.status_code, 302)
+        self.assertEqual(detail_revoke.url, self.detail_url)

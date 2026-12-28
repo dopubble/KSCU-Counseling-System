@@ -6,10 +6,10 @@
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpResponseBadRequest
+from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.decorators import counselor_required, role_required, supervisor_required
 from apps.accounts.models import CounselorProfile, User, UserRole
@@ -20,6 +20,9 @@ from apps.counseling.training_enrollment import (
     resolve_legacy_counselor_training_enrollment,
 )
 from apps.counseling.training_certificate import (
+    MESSAGE_APPROVAL_REQUIRES_SUBMITTED_CASE,
+    STATUS_APPROVED,
+    STATUS_REAPPROVAL_REQUIRED,
     TrainingCertificateApprovalError,
     TrainingCertificateRevocationError,
     approve_training_certificate,
@@ -143,13 +146,74 @@ def _progress_redirect(counselor, enrollment, *, legacy_name, enrollment_name):
 
 
 def _admin_training_progress_list_redirect(request, enrollment):
-    """목록에서 보낸 관리자 승인만 해당 기수 목록으로 돌린다."""
+    """목록에서 보낸 관리자 승인·취소만 해당 기수 목록으로 돌린다."""
     if request.POST.get("return_to") != "training_progress_list":
         return None
     target = reverse("admin_panel:training_progress")
     if enrollment is not None and enrollment.cohort:
         return redirect(f"{target}?cohort={enrollment.cohort}")
     return redirect(target)
+
+
+def _list_certificate_action(approval: dict) -> dict:
+    """목록 팝업용. 승인·취소 가능 여부는 기존 상태와 제출 건수를 그대로 본다."""
+    status = approval["status"]
+    submitted = int(approval["submitted_case_count"] or 0)
+    if status == STATUS_APPROVED:
+        return {
+            "action": "revoke",
+            "button_label": "승인 취소",
+            "message": (
+                "수련확인증 승인을 취소하시겠습니까? "
+                "승인 취소 즉시 수련확인증 출력이 제한됩니다."
+            ),
+        }
+    if submitted < 1:
+        return {
+            "action": "blocked",
+            "button_label": "",
+            "message": MESSAGE_APPROVAL_REQUIRES_SUBMITTED_CASE,
+        }
+    if status == STATUS_REAPPROVAL_REQUIRED:
+        return {
+            "action": "reapprove",
+            "button_label": "재승인",
+            "message": "변경된 수련실적으로 수련확인증을 재승인합니다. 계속하시겠습니까?",
+        }
+    return {
+        "action": "approve",
+        "button_label": "최종승인",
+        "message": "수련확인증을 최종승인합니다. 계속하시겠습니까?",
+    }
+
+
+@role_required(UserRole.ADMIN)
+@require_GET
+def admin_enrollment_training_certificate_status(request, enrollment_id):
+    """목록의 승인관리가 연 기수 등록 하나만 기존 상태 함수로 본다."""
+    enrollment = get_object_or_404(
+        TrainingEnrollment.objects.select_related("counselor"),
+        pk=enrollment_id,
+        counselor__role=UserRole.COUNSELOR,
+    )
+    approval = get_training_certificate_approval_status(
+        enrollment.counselor,
+        training_enrollment=enrollment,
+    )
+    action = _list_certificate_action(approval)
+    return JsonResponse(
+        {
+            "enrollment_id": str(enrollment.pk),
+            "counselor_name": enrollment.counselor.name,
+            "cohort": enrollment.cohort,
+            "status": approval["status"],
+            "label": approval["label"],
+            "submitted_case_count": approval["submitted_case_count"],
+            "action": action["action"],
+            "button_label": action["button_label"],
+            "message": action["message"],
+        }
+    )
 
 
 def _approve_and_redirect(
@@ -287,6 +351,20 @@ def admin_revoke_enrollment_training_certificate(request, enrollment_id):
         pk=enrollment_id,
         counselor__role=UserRole.COUNSELOR,
     )
+    list_redirect = _admin_training_progress_list_redirect(request, enrollment)
+    if list_redirect is not None:
+        try:
+            revoke_training_certificate(
+                enrollment.counselor,
+                request.user,
+                request.POST.get("reason", ""),
+                training_enrollment=enrollment,
+            )
+        except TrainingCertificateRevocationError as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "수련확인증 승인을 취소했습니다.")
+        return list_redirect
     return _revoke_and_redirect(
         request,
         enrollment.counselor,

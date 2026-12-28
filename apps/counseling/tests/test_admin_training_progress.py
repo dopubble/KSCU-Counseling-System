@@ -1,5 +1,7 @@
 """관리자 수련현황 통합 목록·상세."""
 
+import re
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import Client as HttpClient, SimpleTestCase, TestCase
@@ -255,19 +257,35 @@ class AdminTrainingProgressListTests(TestCase):
         )
         body = response.content.decode()
         self.assertContains(response, "수련확인증")
-        self.assertContains(response, "최종승인")
-        self.assertContains(response, "상세관리")
+        self.assertContains(response, "승인관리")
+        self.assertNotContains(response, "최종승인")
+        self.assertNotContains(response, "상세관리")
         self.assertIn(f'data-training-accordion="{enrollment.pk}"', body)
         self.assertIn(f'id="record-submission-{enrollment.pk}"', body)
-        self.assertIn(f'href="{detail}?cohort=1"', body)
+        self.assertNotIn(f'href="{detail}?cohort=1"', body)
         self.assertNotRegex(
             body,
             rf'href="{detail}\?cohort=1"[^>]*>\s*김상담\s*</a>',
         )
+        detail_page = self.http.get(detail)
+        self.assertEqual(detail_page.status_code, 200)
         self.assertNotIn(certificate, body)
         self.assertNotIn('target="_blank"', body)
         self.assertNotIn("certificate_approval", response.context["rows"][0])
-        self.assertContains(response, "disabled")
+        manage_buttons = re.findall(
+            r"<button[^>]*data-certificate-manage[^>]*>",
+            body,
+        )
+        self.assertTrue(manage_buttons)
+        for button in manage_buttons:
+            self.assertNotIn("disabled", button)
+        self.assertIn(
+            reverse(
+                "admin_panel:enrollment_training_certificate_status",
+                kwargs={"enrollment_id": enrollment.pk},
+            ),
+            body,
+        )
 
     def test_empty_cohort_message(self):
         response = self.http.get(self.url, {"cohort": "99"})
@@ -472,6 +490,24 @@ class AdminTrainingProgressQueryBudgetTests(TestCase):
         self.assertEqual(one_count, five_count)
         self.assertEqual(five_count, twenty_count)
         self.assertLessEqual(twenty_count, 12)
+
+    def test_list_page_query_count_does_not_grow_with_counselor_count(self):
+        admin = _user("성능관리@example.com", "성능관리", UserRole.ADMIN)
+        http = HttpClient()
+        http.force_login(admin)
+        url = reverse("admin_panel:training_progress")
+        counts = []
+        for count, cohort in ((1, 61), (5, 62), (20, 63)):
+            self._seed(count, cohort)
+            with CaptureQueriesContext(connection) as captured:
+                response = http.get(url, {"cohort": str(cohort)})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(response.context["rows"]), count)
+            self.assertNotIn("certificate_approval", response.context["rows"][0])
+            counts.append(len(captured.captured_queries))
+        self.assertEqual(counts[0], counts[1])
+        self.assertEqual(counts[1], counts[2])
+        self.assertLessEqual(counts[2], 17)
 
 
 class AdminTrainingProgressDetailTests(TestCase):
@@ -757,11 +793,27 @@ class AdminTrainingRecordSubmissionTests(TestCase):
         self.assertContains(listing, "최종 제출 완료")
         self.assertContains(listing, "상담 진행 중")
         self.assertContains(listing, "종결 · 미제출")
+        self.assertContains(listing, "상담방식")
+        self.assertContains(listing, "개시 일시")
+        self.assertContains(listing, "대면")
+        self.assertContains(listing, "8기 사례만 표시합니다. 최종 제출은 사례의 기록 제출 시간으로 판단합니다.")
+        self.assertNotContains(listing, "상담기록 최종 제출")
+        self.assertNotContains(listing, "연결된 상담사례")
+        self.assertNotContains(listing, "상세관리")
         self.assertNotContains(listing, "CASE-SUB-OTHER")
         self.assertNotContains(listing, "CASE-SUB-NONE")
         self.assertNotIn("certificate_approval", row)
         submitted_label = timezone.localtime(self.submitted_at).strftime("%Y-%m-%d %H:%M")
+        opened_label = timezone.localtime(self.submitted.opened_at).strftime("%Y-%m-%d %H:%M")
         self.assertContains(listing, submitted_label)
+        self.assertContains(listing, opened_label)
+
+        self.submitted.counseling_method = CounselingMethod.REMOTE
+        self.submitted.save(update_fields=["counseling_method"])
+        remote_listing = self.http.get(
+            reverse("admin_panel:training_progress"), {"cohort": "8"}
+        )
+        self.assertContains(remote_listing, "비대면")
 
         other = self.http.get(
             reverse("admin_panel:training_progress"), {"cohort": "9"}
@@ -772,7 +824,9 @@ class AdminTrainingRecordSubmissionTests(TestCase):
             {"CASE-SUB-OTHER"},
         )
         self.assertContains(other, "CASE-SUB-OTHER")
+        self.assertContains(other, "9기 사례만 표시합니다. 최종 제출은 사례의 기록 제출 시간으로 판단합니다.")
         self.assertNotContains(other, "CASE-SUB-DONE")
+        self.assertNotContains(other, "8기 사례만 표시합니다.")
 
 
 class CounselingExperienceMethodLabelTests(SimpleTestCase):

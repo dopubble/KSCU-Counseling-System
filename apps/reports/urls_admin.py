@@ -60,6 +60,11 @@ urlpatterns = [
         name="enrollment_cancel",
     ),
     path(
+        "training-progress/enrollments/<uuid:enrollment_id>/certificate/status/",
+        views_training_certificate.admin_enrollment_training_certificate_status,
+        name="enrollment_training_certificate_status",
+    ),
+    path(
         "training-progress/enrollments/<uuid:enrollment_id>/certificate/",
         views_training_certificate.admin_enrollment_training_certificate,
         name="enrollment_training_certificate",
