@@ -5,6 +5,10 @@ from __future__ import annotations
 from django.urls import reverse
 
 from apps.counseling.models import Case, CounselingMethod
+from apps.counseling.session_counseling_method import (
+    counseling_method_label,
+    session_counseling_method_for_booking,
+)
 from apps.scheduling.availability import (
     get_counselor_blocked_dates,
     serialize_counselor_availability_rules,
@@ -33,7 +37,12 @@ def build_booking_calendar_context(
 ) -> dict:
     """FullCalendar 예약 페이지 초기화용."""
     counselor = case.counselor
-    is_remote = case.counseling_method == CounselingMethod.REMOTE
+    method = session_counseling_method_for_booking(
+        case,
+        session_number=session_number,
+        appointment=appointment,
+    )
+    is_remote = method == CounselingMethod.REMOTE
     duration = DEFAULT_APPOINTMENT_DURATION_MINUTES
     exclude_id = str(appointment.pk) if appointment and appointment.pk else ""
     selected_campus = campus_for_booking(case, appointment, session_number) or ""
@@ -55,6 +64,7 @@ def build_booking_calendar_context(
         "booking_calendar_enabled": bool(counselor),
         "booking_calendar_role": role,
         "booking_calendar_remote": is_remote,
+        "booking_method_label": counseling_method_label(method),
         "booking_calendar_session_number": session_number,
         "booking_calendar_duration_minutes": duration,
         "booking_calendar_exclude_appointment_id": exclude_id,

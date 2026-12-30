@@ -5,6 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_is_in_person,
+    effective_in_person_appointment_q,
+    session_counseling_method_for_booking,
+)
 from apps.reports.appointment_calendar import _calendar_localtime, _intervals_overlap
 from apps.scheduling.constants import (
     IN_PERSON_CAMPUS_CAPACITY,
@@ -45,11 +50,14 @@ def campus_for_new_in_person_booking(case, session_number=None) -> str:
 
         exception = (
             SessionCampusException.objects.filter(case_id=case.pk, session_number=number)
-            .values_list("in_person_campus", flat=True)
+            .values("in_person_campus", "counseling_method")
             .first()
         )
-        if exception:
-            return normalize_in_person_campus(exception)
+        if exception and (exception.get("counseling_method") or "").strip() == CounselingMethod.REMOTE:
+            return IN_PERSON_CAMPUS_JONGNO
+        campus = (exception or {}).get("in_person_campus") if exception else ""
+        if campus:
+            return normalize_in_person_campus(campus)
     value = (getattr(case, "default_in_person_campus", "") or "").strip()
     if value == IN_PERSON_CAMPUS_GURO:
         return IN_PERSON_CAMPUS_GURO
@@ -62,13 +70,15 @@ def campus_for_booking(case, appointment=None, session_number=None) -> str | Non
     기존 예약이 있으면 그 회기에 저장된 장소다.
     아직 예약이 없으면 회기 예외 장소, 없으면 사례 기본 장소다.
     """
-    if getattr(case, "counseling_method", "") != CounselingMethod.IN_PERSON:
-        return None
     if appointment is not None and getattr(appointment, "pk", None):
+        if not appointment_is_in_person(appointment):
+            return None
         return appointment_in_person_campus(appointment)
     number = session_number
     if number is None and appointment is not None:
         number = getattr(appointment, "session_number", None)
+    if session_counseling_method_for_booking(case, number, appointment) != CounselingMethod.IN_PERSON:
+        return None
     return campus_for_new_in_person_booking(case, number)
 
 
@@ -121,8 +131,8 @@ def count_overlapping_confirmed_in_person(
     end = start + timedelta(minutes=duration_minutes)
 
     peers = Appointment.objects.filter(
+        effective_in_person_appointment_q(),
         status=AppointmentStatus.CONFIRMED,
-        case__counseling_method=CounselingMethod.IN_PERSON,
     )
     peers = filter_confirmed_in_person_by_campus(peers, campus)
     if exclude_appointment_id:
@@ -147,7 +157,7 @@ def check_in_person_room_capacity(
     exclude_appointment_id=None,
 ) -> tuple[bool, str]:
     """대면 예약이 상담실 동시 용량 내인지 확인."""
-    if appointment.case.counseling_method != CounselingMethod.IN_PERSON:
+    if not appointment_is_in_person(appointment):
         return True, ""
 
     campus = appointment_in_person_campus(appointment)
@@ -207,7 +217,7 @@ def ensure_in_person_room_capacity(
     duration_minutes: int | None = None,
     exclude_appointment_id=None,
 ) -> None:
-    if appointment.case.counseling_method == CounselingMethod.IN_PERSON:
+    if appointment_is_in_person(appointment):
         lock_in_person_campus_capacity(appointment_in_person_campus(appointment))
     ok, message = check_in_person_room_capacity(
         appointment,
@@ -233,8 +243,8 @@ def get_in_person_busy_intervals(
     range_end = _calendar_localtime(range_end)
 
     peers = Appointment.objects.filter(
+        effective_in_person_appointment_q(),
         status=AppointmentStatus.CONFIRMED,
-        case__counseling_method=CounselingMethod.IN_PERSON,
         scheduled_at__lt=range_end,
     )
     peers = filter_confirmed_in_person_by_campus(peers, campus)

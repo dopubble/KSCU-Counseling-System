@@ -25,7 +25,8 @@
                     <p class="mb-1"><span class="text-muted">내담자</span> <strong>{{ appointment.client.name }}</strong></p>
                     <p class="mb-1"><span class="text-muted">사례번호</span> {{ case.case_number }}</p>
                     <p class="mb-1"><span class="text-muted">상담 분야</span> {{ case.application.counseling_type }}</p>
-                    <p class="mb-0"><span class="text-muted">신청일</span> {{ appointment.created_at|date:"Y-m-d H:i" }}</p>
+                    <p class="mb-1"><span class="text-muted">신청일</span> {{ appointment.created_at|date:"Y-m-d H:i" }}</p>
+                    <p class="mb-0"><span class="text-muted">상담 방식</span> {{ appointment_method_label }}</p>
                 </div>
             </div>
         </div>
@@ -34,7 +35,7 @@
             <div class="card border-0 shadow-sm">
                 <div class="card-header bg-white fw-semibold">일정 확인 · 확정</div>
                 <div class="card-body">
-                    {% if case.counseling_method == 'REMOTE' and not zoom_configured %}
+                    {% if schedule_picker_remote and not zoom_configured %}
                     <div class="alert alert-warning small">
                         Zoom API가 설정되지 않았습니다. 비대면 예약 확정을 위해 .env에 Zoom 자격 증명을 입력해 주세요.
                     </div>
@@ -73,12 +74,12 @@
                                     name="action"
                                     value="confirm"
                                     class="btn btn-counselor text-white appointment-manage-confirm-btn"
-                                    {% if case.counseling_method == 'REMOTE' and not zoom_configured %}disabled{% endif %}>
+                                    {% if schedule_picker_remote and not zoom_configured %}disabled{% endif %}>
                                 <i class="bi bi-check2-circle me-1"></i>예약 확정
                             </button>
                         </div>
                         <p class="small text-muted mt-3 mb-0">
-                            {% if case.counseling_method == 'REMOTE' %}
+                            {% if schedule_picker_remote %}
                             <strong>예약 확정</strong> 시 Zoom 회의가 자동 생성되며 내담자·사례에 링크가 저장됩니다.
                             {% else %}
                             <strong>예약 확정</strong> 시 대면 상담 일정이 확정됩니다 (Zoom 회의는 생성되지 않습니다).

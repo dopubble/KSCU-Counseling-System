@@ -153,12 +153,19 @@ def send_appointment_request_notification(appointment) -> bool:
         else "회기 미지정"
     )
     request_note = (appointment.request_message or "").strip()
+    from apps.counseling.session_counseling_method import (
+        appointment_counseling_method,
+        counseling_method_label,
+    )
+
+    method_label = counseling_method_label(appointment_counseling_method(appointment))
     subject = "[KSCU 상담] 새 예약 요청이 접수되었습니다"
     message = (
         f"{counselor.name}님, 안녕하세요.\n\n"
         f"내담자 {appointment.client.name}님이 예약을 요청했습니다.\n"
         f"사례번호: {case.case_number}\n"
         f"회기: {session_label}\n"
+        f"상담 방식: {method_label}\n"
         f"희망 일시: {appointment.scheduled_at:%Y-%m-%d %H:%M}\n"
         f"상담 시간: {appointment.duration_minutes}분\n"
     )
@@ -185,18 +192,27 @@ def send_appointment_confirmation_notification(appointment) -> bool:
         if appointment.session_number
         else "상담"
     )
+    from apps.counseling.session_counseling_method import (
+        appointment_counseling_method,
+        appointment_is_remote,
+        counseling_method_label,
+    )
+    from apps.scheduling.zoom_links import resolve_appointment_zoom_join_url
+
+    method_label = counseling_method_label(appointment_counseling_method(appointment))
     subject = "[KSCU 상담] 상담 예약 확정 안내"
     message = (
         f"{client.name}님, 안녕하세요.\n\n"
         f"{session_label} 예약이 확정되었습니다.\n"
         f"사례번호: {case.case_number}\n"
         f"담당 상담사: {counselor.name if counselor else '—'}\n"
+        f"상담 방식: {method_label}\n"
         f"일시: {appointment.scheduled_at:%Y-%m-%d %H:%M}\n"
         f"상담 시간: {appointment.duration_minutes}분\n"
     )
-    from apps.scheduling.zoom_links import resolve_appointment_zoom_join_url
-
-    zoom_url = resolve_appointment_zoom_join_url(appointment, case)
+    zoom_url = ""
+    if appointment_is_remote(appointment):
+        zoom_url = resolve_appointment_zoom_join_url(appointment, case)
     if zoom_url:
         message += f"\nZoom 참여 링크:\n{zoom_url}\n"
     message += "\n상담 상세 페이지에서 일정과 Zoom 정보를 확인하실 수 있습니다.\n"

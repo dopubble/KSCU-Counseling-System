@@ -11,6 +11,10 @@ from django.db.utils import OperationalError, ProgrammingError
 from django.utils import timezone
 
 from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_is_remote,
+    effective_remote_appointment_q,
+)
 from apps.reports.appointment_calendar import (
     CalendarInterval,
     _calendar_localtime,
@@ -125,7 +129,7 @@ def _appointment_interval(appointment: Appointment) -> CalendarInterval:
     if duration <= 0:
         duration = DEFAULT_APPOINTMENT_DURATION_MINUTES
     end_at = start_at + timedelta(minutes=duration)
-    is_remote = appointment.case.counseling_method == CounselingMethod.REMOTE
+    is_remote = appointment_is_remote(appointment)
     return CalendarInterval(
         appointment_id=str(appointment.pk),
         start=start_at,
@@ -137,8 +141,8 @@ def _appointment_interval(appointment: Appointment) -> CalendarInterval:
 def confirmed_remote_appointments_queryset():
     return (
         Appointment.objects.filter(
+            effective_remote_appointment_q(),
             status=AppointmentStatus.CONFIRMED,
-            case__counseling_method=CounselingMethod.REMOTE,
         )
         .select_related("case", "client", "counselor", "zoom_meeting")
         .order_by("scheduled_at", "pk")

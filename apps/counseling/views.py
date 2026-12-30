@@ -89,6 +89,10 @@ from apps.scheduling.availability import (
     serialize_counselor_availability_rules,
 )
 from apps.scheduling.schedule_picker import build_schedule_picker_context
+from apps.counseling.session_counseling_method import (
+    appointment_is_remote,
+    session_counseling_method_for_booking,
+)
 from apps.scheduling.booking_calendar import build_booking_calendar_context
 from apps.scheduling.display import group_availabilities_for_display
 from apps.scheduling.forms import (
@@ -164,6 +168,7 @@ from .services import (
     update_case_default_in_person_campus,
     describe_session_campuses,
     set_session_in_person_campus,
+    set_session_remote_method_exception,
     request_appointment_cancel,
     approve_appointment_cancel_request,
     approve_session_schedule_change_request,
@@ -769,13 +774,22 @@ def application_detail(request, pk):
         ):
             messages.error(request, "대면 사례만 회기 장소를 변경할 수 있습니다.")
             return redirect("counseling:application_detail", pk=pk)
+        selected = (request.POST.get("in_person_campus") or "").strip()
+        clear = request.POST.get("clear") == "1"
         try:
-            appointment, changed = set_session_in_person_campus(
-                existing_case,
-                request.POST.get("session_number"),
-                request.POST.get("in_person_campus"),
-                clear=request.POST.get("clear") == "1",
-            )
+            if not clear and selected == CounselingMethod.REMOTE:
+                set_session_remote_method_exception(
+                    existing_case,
+                    request.POST.get("session_number"),
+                )
+                appointment, changed = None, False
+            else:
+                appointment, changed = set_session_in_person_campus(
+                    existing_case,
+                    request.POST.get("session_number"),
+                    selected,
+                    clear=clear,
+                )
         except ValueError as exc:
             messages.error(request, str(exc))
         except AppointmentServiceError as exc:
@@ -792,10 +806,16 @@ def application_detail(request, pk):
                 )
 
                 send_appointment_campus_changed_notification(appointment)
-            messages.success(
-                request,
-                "해당 회기의 상담 장소를 저장했습니다. 다른 회기와 사례 기본 장소는 바꾸지 않았습니다.",
-            )
+            if not clear and selected == CounselingMethod.REMOTE:
+                messages.success(
+                    request,
+                    "해당 회기를 비대면으로 저장했습니다. 다른 회기와 사례 기본 상담방식은 바꾸지 않았습니다.",
+                )
+            else:
+                messages.success(
+                    request,
+                    "해당 회기의 상담 장소를 저장했습니다. 다른 회기와 사례 기본 장소는 바꾸지 않았습니다.",
+                )
         return redirect("counseling:application_detail", pk=pk)
     elif request.method == "POST":
         if existing_case is not None:
@@ -2287,6 +2307,9 @@ def counselor_case_detail(request, pk):
             "appointments": appointments,
             "sessions": sessions,
             "upcoming_appointment": upcoming_appointment,
+            "upcoming_appointment_is_remote": bool(
+                upcoming_appointment and appointment_is_remote(upcoming_appointment)
+            ),
             "pending_for_case": case.appointments.filter(
                 status=AppointmentStatus.PENDING
             ).order_by("session_number", "scheduled_at"),
@@ -2397,7 +2420,9 @@ def counselor_session_appointment_confirm(request, case_pk, appointment_pk):
             return err
         return redirect("counselor:case_detail", pk=case.pk)
 
-    if case.counseling_method == CounselingMethod.REMOTE and not is_zoom_configured():
+    from apps.counseling.session_counseling_method import appointment_is_remote
+
+    if appointment_is_remote(appointment) and not is_zoom_configured():
         err = _ajax_error_response(
             request,
             "Zoom API가 설정되지 않아 비대면 예약을 확정할 수 없습니다. .env 설정을 확인해 주세요.",
@@ -3037,7 +3062,8 @@ def counselor_session_appointment_book(request, case_pk, session_number):
         if not form.is_valid():
             messages.error(request, "입력 내용을 확인해 주세요.")
         elif (
-            case.counseling_method == CounselingMethod.REMOTE
+            session_counseling_method_for_booking(case, session_number)
+            == CounselingMethod.REMOTE
             and not is_zoom_configured()
         ):
             messages.error(
@@ -3132,7 +3158,7 @@ def counselor_session_appointment_reschedule(request, case_pk, session_number):
         if not form.is_valid():
             messages.error(request, "입력 내용을 확인해 주세요.")
         elif (
-            case.counseling_method == CounselingMethod.REMOTE
+            appointment_is_remote(appointment)
             and not is_zoom_configured()
         ):
             messages.error(

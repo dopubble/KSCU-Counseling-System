@@ -10,6 +10,8 @@
                 </time>
                 {% if session.in_person_location_label %}
                 <span class="badge text-bg-light border">{{ session.in_person_location_label }}</span>
+                {% elif session.counseling_method == "REMOTE" and session.appointment %}
+                <span class="badge text-bg-light border">비대면</span>
                 {% endif %}
                 {% endif %}
                 {% include "includes/session_status_badge.html" %}

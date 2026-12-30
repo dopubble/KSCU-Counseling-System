@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.core.exceptions import ValidationError
 
-from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import appointment_is_remote
 from apps.scheduling.models import AppointmentStatus
 from apps.scheduling.zoom_capacity import (
     REMOTE_ZOOM_CAPACITY_FULL_MESSAGE,
@@ -25,7 +25,7 @@ def validate_remote_zoom_concurrency(appointment) -> None:
         AppointmentStatus.SCHEDULED,
     ):
         return
-    if appointment.case.counseling_method != CounselingMethod.REMOTE:
+    if not appointment_is_remote(appointment):
         return
     if not appointment.scheduled_at:
         return

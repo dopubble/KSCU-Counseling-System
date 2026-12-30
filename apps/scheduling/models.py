@@ -263,6 +263,17 @@ class Appointment(models.Model):
         blank=True,
         help_text="대면 예약의 캠퍼스. 비어 있으면 종로캠퍼스입니다. 비대면 예약에는 사용하지 않습니다.",
     )
+    counseling_method = models.CharField(
+        "상담 방식",
+        max_length=20,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text=(
+            "비어 있으면 사례 기본 상담방식을 따릅니다. "
+            "회기별 비대면 예외로 만든 예약만 REMOTE를 저장합니다."
+        ),
+    )
     in_person_floor_label = models.CharField(
         "상담 장소 표시명",
         max_length=20,

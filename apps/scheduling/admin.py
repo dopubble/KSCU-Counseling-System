@@ -8,6 +8,12 @@ from django.utils.html import format_html
 
 from apps.counseling.admin_lock import RecordsSubmittedLockMixin
 from apps.counseling.models import Case, CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_is_in_person,
+    appointment_is_remote,
+    session_counseling_method_for_booking,
+    stored_method_for_new_appointment,
+)
 from apps.counseling.services import (
     RECORDS_LOCKED_MESSAGE,
     case_records_are_locked,
@@ -42,6 +48,48 @@ def _case_is_remote(case_id) -> bool:
         .first()
     )
     return method == CounselingMethod.REMOTE
+
+
+def appointment_is_in_person_for_admin(appointment: Appointment, case) -> bool:
+    if case is None:
+        return False
+    if appointment.pk:
+        appointment.case = case
+        return appointment_is_in_person(appointment)
+    return (
+        session_counseling_method_for_booking(
+            case,
+            appointment.session_number,
+            appointment,
+        )
+        == CounselingMethod.IN_PERSON
+    )
+
+
+def _appointment_is_remote_for_admin(obj: Appointment) -> bool:
+    if not obj.case_id:
+        return False
+    case = Case.objects.filter(pk=obj.case_id).first()
+    if case is None:
+        return False
+    if obj.pk:
+        stored = (getattr(obj, "counseling_method", None) or "").strip()
+        if not stored:
+            stored = (
+                Appointment.objects.filter(pk=obj.pk)
+                .values_list("counseling_method", flat=True)
+                .first()
+                or ""
+            )
+        if stored == CounselingMethod.REMOTE:
+            return True
+        if stored == CounselingMethod.IN_PERSON:
+            return False
+        return case.counseling_method == CounselingMethod.REMOTE
+    return (
+        session_counseling_method_for_booking(case, obj.session_number)
+        == CounselingMethod.REMOTE
+    )
 
 
 def _appointment_lacks_zoom(appointment: Appointment) -> bool:
@@ -83,7 +131,7 @@ def _in_person_confirmation_needs_capacity_check(obj: Appointment, *, change: bo
     """대면 확정이 새 좌석을 차지하거나 시간·장소가 바뀔 때만 정원을 검사한다."""
     if obj.status != AppointmentStatus.CONFIRMED or not obj.case_id:
         return False
-    if _case_is_remote(obj.case_id):
+    if _appointment_is_remote_for_admin(obj):
         return False
     if not change or not obj.pk:
         return True
@@ -115,7 +163,7 @@ def _admin_intends_remote_confirm(
     """
     if obj.status != AppointmentStatus.CONFIRMED:
         return False
-    if not _case_is_remote(obj.case_id):
+    if not _appointment_is_remote_for_admin(obj):
         return False
 
     if not change:
@@ -315,7 +363,16 @@ class AppointmentAdminForm(forms.ModelForm):
         if "in_person_floor_label" not in self.fields:
             return cleaned
         case = cleaned.get("case")
-        if getattr(case, "counseling_method", "") != CounselingMethod.IN_PERSON:
+        appointment = self.instance
+        if case is not None:
+            appointment.case = case
+        appointment.session_number = cleaned.get("session_number") or appointment.session_number
+        appointment.counseling_method = (
+            cleaned.get("counseling_method")
+            if "counseling_method" in cleaned
+            else appointment.counseling_method
+        )
+        if not appointment_is_in_person_for_admin(appointment, case):
             cleaned["in_person_floor_label"] = ""
         return cleaned
 
@@ -354,6 +411,13 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
             from django.core.exceptions import PermissionDenied
 
             raise PermissionDenied(RECORDS_LOCKED_MESSAGE)
+        if not change and obj.case_id and not (obj.counseling_method or "").strip():
+            case = Case.objects.filter(pk=obj.case_id).first()
+            if case is not None:
+                obj.counseling_method = stored_method_for_new_appointment(
+                    case,
+                    obj.session_number,
+                )
         if not _admin_intends_remote_confirm(obj, change=change, form=form):
             needs_room_check = _in_person_confirmation_needs_capacity_check(
                 obj, change=change

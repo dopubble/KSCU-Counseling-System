@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import appointment_is_remote
 from apps.reports.appointment_calendar import _calendar_localtime
 from apps.scheduling.constants import DEFAULT_APPOINTMENT_DURATION_MINUTES
 from apps.scheduling.models import Appointment
@@ -146,7 +146,7 @@ def check_remote_zoom_capacity(
     exclude_appointment_id=None,
 ) -> tuple[bool, str]:
     """비대면 예약 용량 + 호스트 배정 가능 여부."""
-    if appointment.case.counseling_method != CounselingMethod.REMOTE:
+    if not appointment_is_remote(appointment):
         return True, ""
 
     when = scheduled_at or appointment.scheduled_at
@@ -187,7 +187,7 @@ def ensure_remote_zoom_capacity(
     duration_minutes: int | None = None,
     exclude_appointment_id=None,
 ) -> None:
-    if appointment.case.counseling_method == CounselingMethod.REMOTE:
+    if appointment_is_remote(appointment):
         from apps.scheduling.zoom_host_lock import lock_remote_zoom_host_pool
 
         lock_remote_zoom_host_pool()

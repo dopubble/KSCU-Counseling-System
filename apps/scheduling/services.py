@@ -6,6 +6,15 @@ from django.utils import timezone
 import logging
 
 from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_is_in_person,
+    appointment_is_remote,
+    effective_remote_appointment_q,
+    effective_remote_zoom_meeting_q,
+    lock_case_for_session_change,
+    session_counseling_method_for_booking,
+    stored_method_for_new_appointment,
+)
 from apps.sessions_app.models import ZoomMeeting
 
 from .forms import DEFAULT_APPOINTMENT_DURATION_MINUTES
@@ -53,6 +62,13 @@ def _case_is_in_person(case) -> bool:
     return getattr(case, "counseling_method", "") == CounselingMethod.IN_PERSON
 
 
+def _session_is_in_person(case, session_number=None, appointment=None) -> bool:
+    return (
+        session_counseling_method_for_booking(case, session_number, appointment)
+        == CounselingMethod.IN_PERSON
+    )
+
+
 def _stored_in_person_campus(case, raw) -> str:
     """비대면 예약은 장소를 쓰지 않고 기본값만 둔다. 대면의 빈 값은 종로다."""
     if not _case_is_in_person(case):
@@ -65,7 +81,7 @@ def _campus_for_new_appointment(case, session_number=None) -> str:
 
     대면은 회기 예외 장소, 없으면 사례 기본 장소다. 요청값은 쓰지 않는다.
     """
-    if not _case_is_in_person(case):
+    if not _session_is_in_person(case, session_number):
         return InPersonCampus.JONGNO
     return campus_for_new_in_person_booking(case, session_number)
 
@@ -132,6 +148,7 @@ def create_appointment_request(
     대면 장소는 요청값이 아니라 회기 예외 또는 사례 기본 장소다.
     """
     del in_person_campus
+    case = lock_case_for_session_change(case)
     if not case.counselor_id:
         raise AppointmentServiceError("담당 상담사가 배정되지 않아 예약 신청을 할 수 없습니다.")
     _assert_case_accepts_new_appointment(case)
@@ -157,8 +174,9 @@ def create_appointment_request(
         session_number=session_number,
         request_message=(request_message or "").strip(),
         in_person_campus=_campus_for_new_appointment(case, session_number),
+        counseling_method=stored_method_for_new_appointment(case, session_number),
     )
-    if _case_is_in_person(case):
+    if appointment_is_in_person(appointment):
         ensure_in_person_room_capacity(appointment)
     appointment.save()
     if notify:
@@ -202,6 +220,7 @@ def _notify_appointment_pending_update(appointment: Appointment) -> None:
     send_appointment_pending_update_notification(appointment)
 
 
+@transaction.atomic
 def ensure_pending_session_appointment(
     *,
     case,
@@ -217,6 +236,7 @@ def ensure_pending_session_appointment(
     이미 있는 대기 예약의 장소는 바꾸지 않는다.
     """
     del in_person_campus
+    case = lock_case_for_session_change(case)
     _assert_case_accepts_new_appointment(case)
     message = (request_message or "").strip()
     pending = Appointment.objects.filter(
@@ -227,7 +247,7 @@ def ensure_pending_session_appointment(
     if pending:
         pending.scheduled_at = scheduled_at
         pending.request_message = message
-        if _case_is_in_person(case):
+        if appointment_is_in_person(pending):
             ensure_in_person_room_capacity(pending)
         pending.save(update_fields=["scheduled_at", "request_message", "updated_at"])
         if notify:
@@ -316,7 +336,8 @@ def _create_zoom_meeting_for_appointment(
     )
 
     launch_url = join_url or start_url
-    sync_case_zoom_meeting_url(appointment, join_url=launch_url)
+    if case.counseling_method == CounselingMethod.REMOTE:
+        sync_case_zoom_meeting_url(appointment, join_url=launch_url)
     _maybe_notify_zoom_link_change(
         appointment,
         previous_url,
@@ -327,7 +348,7 @@ def _create_zoom_meeting_for_appointment(
 
 
 def _appointment_uses_zoom(appointment: Appointment) -> bool:
-    return appointment.case.counseling_method == CounselingMethod.REMOTE
+    return appointment_is_remote(appointment)
 
 
 def _zoom_meeting_record_is_usable(zoom: ZoomMeeting | None) -> bool:
@@ -430,8 +451,8 @@ def backfill_missing_zoom_meetings(
 
     qs = (
         Appointment.objects.filter(
+            effective_remote_appointment_q(),
             status=AppointmentStatus.CONFIRMED,
-            case__counseling_method=CounselingMethod.REMOTE,
         )
         .select_related("case", "case__client", "zoom_meeting")
         .order_by("scheduled_at")
@@ -687,6 +708,7 @@ def create_and_confirm_appointment_by_counselor(
     대면 장소는 요청값이 아니라 회기 예외 또는 사례 기본 장소다.
     """
     del in_person_campus
+    case = lock_case_for_session_change(case)
     if not case.counselor_id:
         raise AppointmentServiceError("담당 상담사가 배정되지 않았습니다.")
     _assert_case_accepts_new_appointment(case)
@@ -733,6 +755,7 @@ def create_and_confirm_appointment_by_counselor(
         session_number=session_number,
         request_message="",
         in_person_campus=_campus_for_new_appointment(case, session_number),
+        counseling_method=stored_method_for_new_appointment(case, session_number),
     )
     return confirm_appointment_with_zoom(appointment, notify=notify)
 
@@ -853,7 +876,7 @@ def reschedule_confirmed_appointment(
 
     campus_changed = False
     previous_campus = appointment.in_person_campus
-    if in_person_campus is not None and not _appointment_uses_zoom(appointment):
+    if in_person_campus is not None and appointment_is_in_person(appointment):
         stored_campus = _stored_in_person_campus(appointment.case, in_person_campus)
         if appointment.in_person_campus != stored_campus:
             appointment.in_person_campus = stored_campus
@@ -1131,8 +1154,8 @@ def sync_zoom_meeting_times(
         )
         .filter(
             appointment__status=AppointmentStatus.CONFIRMED,
-            appointment__case__counseling_method=CounselingMethod.REMOTE,
         )
+        .filter(effective_remote_zoom_meeting_q())
         .order_by("appointment__scheduled_at")
     )
 

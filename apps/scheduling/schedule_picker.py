@@ -5,6 +5,9 @@ from __future__ import annotations
 from django.urls import reverse
 
 from apps.counseling.models import Case, CounselingMethod
+from apps.counseling.session_counseling_method import (
+    session_counseling_method_for_booking,
+)
 from apps.scheduling.availability import (
     get_counselor_blocked_dates,
     serialize_counselor_availability_rules,
@@ -25,7 +28,15 @@ def build_schedule_picker_context(
 ) -> dict:
     """내담자·상담사 예약 달력 초기화용."""
     counselor = counselor or case.counselor
-    is_remote = case.counseling_method == CounselingMethod.REMOTE
+    session_number = getattr(appointment, "session_number", None) if appointment else None
+    is_remote = (
+        session_counseling_method_for_booking(
+            case,
+            session_number=session_number,
+            appointment=appointment,
+        )
+        == CounselingMethod.REMOTE
+    )
     duration = (
         appointment.duration_minutes
         if appointment and appointment.duration_minutes

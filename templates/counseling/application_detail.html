@@ -177,10 +177,10 @@
             <div class="card-body">
                 <p class="text-muted small">
                     기본 장소는 <strong>{{ session_campus_rows.0.default_label }}</strong>입니다.
-                    특정 회기만 다른 캠퍼스로 지정할 수 있습니다. 다른 회기와 기본 장소는 바뀌지 않습니다.
+                    특정 회기만 다른 캠퍼스 또는 비대면으로 지정할 수 있습니다. 예약이 없는 회기만 상담방식을 바꿀 수 있습니다. 다른 회기와 기본 장소는 바뀌지 않습니다.
                 </p>
                 <div class="table-responsive">
-                    <table class="table table-sm align-middle mb-0">
+                    <table class="table table-sm align-middle mb-0" style="min-width: 42rem;">
                         <thead>
                             <tr>
                                 <th class="text-nowrap">회기</th>
@@ -203,7 +203,7 @@
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="update_session_campus">
                                         <input type="hidden" name="session_number" value="{{ row.session_number }}">
-                                        {% for value, label in session_campus_options %}
+                                        {% for value, label in row.options %}
                                         <label class="form-check-label mb-0 text-nowrap">
                                             <input class="form-check-input" type="radio" name="in_person_campus" value="{{ value }}" {% if row.selected == value %}checked{% endif %}>
                                             {{ label }}

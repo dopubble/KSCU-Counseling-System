@@ -502,8 +502,13 @@ def build_cohort_confirmed_method_stats():
     """기수별 CONFIRMED 예약의 대면/비대면 건수.
 
     건수 기준은 Appointment 1건. 기수는 Case.training_enrollment.cohort,
-    상담방식은 Case.counseling_method (IN_PERSON / REMOTE).
+    상담방식은 예약에 저장된 방식이 있으면 그 값, 없으면 Case.counseling_method.
     """
+    from apps.counseling.session_counseling_method import (
+        effective_in_person_appointment_q,
+        effective_remote_appointment_q,
+    )
+
     grouped = (
         Appointment.objects.filter(status=AppointmentStatus.CONFIRMED)
         .annotate(
@@ -518,12 +523,12 @@ def build_cohort_confirmed_method_stats():
             in_person_count=Count(
                 "pk",
                 distinct=True,
-                filter=Q(case__counseling_method=CounselingMethod.IN_PERSON),
+                filter=effective_in_person_appointment_q(),
             ),
             remote_count=Count(
                 "pk",
                 distinct=True,
-                filter=Q(case__counseling_method=CounselingMethod.REMOTE),
+                filter=effective_remote_appointment_q(),
             ),
         )
     )

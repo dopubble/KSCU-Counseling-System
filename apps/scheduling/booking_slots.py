@@ -9,6 +9,11 @@ from typing import Literal
 from django.utils import timezone
 
 from apps.counseling.models import Case, CounselingMethod
+from apps.counseling.session_counseling_method import (
+    effective_in_person_appointment_q,
+    effective_remote_appointment_q,
+    session_counseling_method_for_booking,
+)
 from apps.reports.appointment_calendar import _calendar_localtime, _intervals_overlap
 from apps.scheduling.availability import (
     counselor_has_recurring_allow_rules,
@@ -144,9 +149,14 @@ def _load_confirmed_venue_peers(
     exclude_appointment_id=None,
     campus: str | None = None,
 ) -> list[_PeerInterval]:
+    method_q = (
+        effective_remote_appointment_q()
+        if counseling_method == CounselingMethod.REMOTE
+        else effective_in_person_appointment_q()
+    )
     peers_qs = Appointment.objects.filter(
+        method_q,
         status=AppointmentStatus.CONFIRMED,
-        case__counseling_method=counseling_method,
         scheduled_at__lt=range_end,
     )
     if counseling_method == CounselingMethod.IN_PERSON:
@@ -215,17 +225,23 @@ class MonthBookingContext:
         require_full_duration: bool = False,
         include_venue_remainings: bool = False,
         campus: str | None = None,
+        session_number: int | None = None,
+        appointment=None,
     ):
         self.case = case
         self.counselor_id = case.counselor_id
-        self.counseling_method = case.counseling_method
+        self.counseling_method = session_counseling_method_for_booking(
+            case,
+            session_number=session_number,
+            appointment=appointment,
+        )
         self.duration_minutes = duration_minutes
         self.exclude_appointment_id = exclude_appointment_id
         self.require_full_duration = require_full_duration
         self.include_venue_remainings = include_venue_remainings
         self.campus = (
             normalize_in_person_campus(campus)
-            if case.counseling_method == CounselingMethod.IN_PERSON
+            if self.counseling_method == CounselingMethod.IN_PERSON
             else ""
         )
         self.blocked_dates = frozenset(get_counselor_blocked_dates(case.counselor_id))
@@ -567,6 +583,8 @@ def build_booking_slots_for_date(
     month_context: MonthBookingContext | None = None,
     include_venue_remainings: bool = False,
     campus: str | None = None,
+    session_number: int | None = None,
+    appointment=None,
 ) -> list[BookingSlot]:
     """사례 기준 — 하루 시간 슬롯 목록."""
     if not case.counselor_id:
@@ -575,9 +593,14 @@ def build_booking_slots_for_date(
     if month_context is not None:
         return month_context.build_slots_for_date(on_date)
 
+    counseling_method = session_counseling_method_for_booking(
+        case,
+        session_number=session_number,
+        appointment=appointment,
+    )
     if (
         include_venue_remainings
-        or case.counseling_method == CounselingMethod.IN_PERSON
+        or counseling_method == CounselingMethod.IN_PERSON
     ):
         day_end = on_date.fromordinal(on_date.toordinal() + 1)
         ctx = MonthBookingContext(
@@ -589,10 +612,11 @@ def build_booking_slots_for_date(
             require_full_duration=require_full_duration,
             include_venue_remainings=include_venue_remainings,
             campus=campus,
+            session_number=session_number,
+            appointment=appointment,
         )
         return ctx.build_slots_for_date(on_date)
 
-    counseling_method = case.counseling_method
     slots: list[BookingSlot] = []
 
     for slot_start in interval_slot_starts(on_date):
@@ -626,6 +650,8 @@ def date_has_bookable_slot(
     require_full_duration: bool = False,
     blocked_dates: set[str] | frozenset[str] | None = None,
     campus: str | None = None,
+    session_number: int | None = None,
+    appointment=None,
 ) -> bool:
     """월간 달력 — 예약 가능한 슬롯이 하나라도 있는 날."""
     if not case.counselor_id:
@@ -644,6 +670,8 @@ def date_has_bookable_slot(
         exclude_appointment_id=exclude_appointment_id,
         require_full_duration=require_full_duration,
         campus=campus,
+        session_number=session_number,
+        appointment=appointment,
     ):
         if slot.state == "available":
             return True
@@ -669,6 +697,8 @@ def build_available_dates_for_month(
     exclude_appointment_id=None,
     require_full_duration: bool = False,
     campus: str | None = None,
+    session_number: int | None = None,
+    appointment=None,
 ) -> list[str]:
     """월간 달력 — 예약 가능한 날짜 목록."""
     if not case.counselor_id:
@@ -681,6 +711,8 @@ def build_available_dates_for_month(
         exclude_appointment_id=exclude_appointment_id,
         require_full_duration=require_full_duration,
         campus=campus,
+        session_number=session_number,
+        appointment=appointment,
     )
     available_dates: list[str] = []
     cursor = month_start

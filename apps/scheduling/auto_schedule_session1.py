@@ -719,7 +719,9 @@ def apply_session1_schedule(
                 request_message="내담자 희망 시간 기반 자동 1회기 배정 (Zoom 전역 비겹침)",
                 notify=False,
             )
-            if with_zoom and case.counseling_method == CounselingMethod.REMOTE:
+            from apps.counseling.session_counseling_method import appointment_is_remote
+
+            if with_zoom and appointment_is_remote(appointment):
                 confirm_appointment_with_zoom(appointment, notify=False)
             else:
                 appointment.status = AppointmentStatus.CONFIRMED

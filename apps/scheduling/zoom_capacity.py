@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import effective_remote_appointment_q
 from apps.reports.appointment_calendar import (
     CalendarInterval,
     _calendar_localtime,
@@ -44,8 +44,8 @@ def _confirmed_remote_intervals(
     exclude_appointment_id=None,
 ) -> list[CalendarInterval]:
     peers = Appointment.objects.filter(
+        effective_remote_appointment_q(),
         status=AppointmentStatus.CONFIRMED,
-        case__counseling_method=CounselingMethod.REMOTE,
     ).select_related("case")
     if exclude_appointment_id:
         peers = peers.exclude(pk=exclude_appointment_id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import effective_remote_appointment_q
 from apps.reports.appointment_calendar import _calendar_localtime, calendar_day_bounds
 from apps.scheduling.models import Appointment, AppointmentStatus
 
@@ -20,8 +20,8 @@ def lock_remote_scheduling_day(*, scheduled_at) -> None:
     list(
         Appointment.objects.select_for_update()
         .filter(
+            effective_remote_appointment_q(),
             status=AppointmentStatus.CONFIRMED,
-            case__counseling_method=CounselingMethod.REMOTE,
             scheduled_at__gte=day_start,
             scheduled_at__lt=day_end,
         )

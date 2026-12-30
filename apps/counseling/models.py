@@ -345,6 +345,16 @@ class SessionCampusException(models.Model):
         "상담 장소",
         max_length=20,
         choices=InPersonCampus.choices,
+        blank=True,
+        default="",
+    )
+    counseling_method = models.CharField(
+        "상담 방식",
+        max_length=20,
+        choices=CounselingMethod.choices,
+        blank=True,
+        default="",
+        help_text="비대면 예외일 때만 REMOTE. 장소만 다른 회기는 비워 둔다.",
     )
     updated_at = models.DateTimeField("수정일", auto_now=True)
 
@@ -355,10 +365,22 @@ class SessionCampusException(models.Model):
             models.UniqueConstraint(
                 fields=["case", "session_number"],
                 name="unique_case_session_campus_exception",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(counseling_method="REMOTE", in_person_campus="")
+                    | (
+                        models.Q(counseling_method="")
+                        & models.Q(in_person_campus__in=["JONGNO", "GURO"])
+                    )
+                ),
+                name="session_exception_method_matches_campus",
+            ),
         ]
 
     def __str__(self):
+        if self.counseling_method == CounselingMethod.REMOTE:
+            return f"{self.case.case_number} {self.session_number}회기 비대면"
         return f"{self.case.case_number} {self.session_number}회기 {self.in_person_campus}"
 
 

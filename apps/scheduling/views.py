@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 from apps.reports.appointment_calendar import build_calendar_events, parse_calendar_bound
 from apps.counseling.models import Case, CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_counseling_method,
+    appointment_is_remote,
+    counseling_method_label,
+    session_counseling_method_for_booking,
+)
 from .booking_slots import (
     build_available_dates_for_month,
     build_booking_slots_for_date,
@@ -190,7 +196,7 @@ def appointment_manage(request, pk):
                 messages.error(request, str(exc))
         elif action == "confirm":
             case = appointment.case
-            if case.counseling_method == CounselingMethod.REMOTE and not is_zoom_configured():
+            if appointment_is_remote(appointment) and not is_zoom_configured():
                 messages.error(
                     request,
                     "Zoom API가 설정되지 않아 비대면 예약을 확정할 수 없습니다. .env 설정을 확인해 주세요.",
@@ -210,7 +216,7 @@ def appointment_manage(request, pk):
                         request,
                         f"상담이 확정되었습니다. ({appointment.scheduled_at:%Y-%m-%d %H:%M})",
                     )
-                    if zoom and case.zoom_meeting_url:
+                    if zoom:
                         messages.success(
                             request,
                             "Zoom 회의가 성공적으로 생성되었습니다.",
@@ -259,6 +265,9 @@ def appointment_manage(request, pk):
             "case": case,
             "form": form,
             "zoom_configured": is_zoom_configured(),
+            "appointment_method_label": counseling_method_label(
+                appointment_counseling_method(appointment)
+            ),
             **build_schedule_picker_context(case, appointment=appointment),
         },
     )
@@ -303,14 +312,22 @@ def _booking_session_number(request, case: Case):
     return number
 
 
-def _booking_campus(request, case: Case, exclude_appointment_id=None) -> str | None:
-    """대면 예약 가능 여부의 캠퍼스. 요청의 campus 값은 쓰지 않는다."""
-    appointment = None
-    if exclude_appointment_id:
-        appointment = Appointment.objects.filter(
+def _booking_appointment(case: Case, exclude_appointment_id=None):
+    if not exclude_appointment_id:
+        return None
+    return (
+        Appointment.objects.select_related("case")
+        .filter(
             pk=exclude_appointment_id,
             case=case,
-        ).first()
+        )
+        .first()
+    )
+
+
+def _booking_campus(request, case: Case, exclude_appointment_id=None) -> str | None:
+    """대면 예약 가능 여부의 캠퍼스. 요청의 campus 값은 쓰지 않는다."""
+    appointment = _booking_appointment(case, exclude_appointment_id)
     if appointment is not None:
         return campus_for_booking(case, appointment)
     return campus_for_booking(case, None, _booking_session_number(request, case))
@@ -357,6 +374,13 @@ def booking_slots(request):
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
     campus = _booking_campus(request, case, exclude_id)
+    appointment = _booking_appointment(case, exclude_id)
+    session_number = _booking_session_number(request, case)
+    counseling_method = session_counseling_method_for_booking(
+        case,
+        session_number=session_number,
+        appointment=appointment,
+    )
 
     slots = build_booking_slots_for_date(
         case=case,
@@ -366,11 +390,13 @@ def booking_slots(request):
         require_full_duration=require_full,
         include_venue_remainings=require_full,
         campus=campus,
+        session_number=session_number,
+        appointment=appointment,
     )
     return JsonResponse(
         {
             "date": on_date.isoformat(),
-            "counseling_method": case.counseling_method,
+            "counseling_method": counseling_method,
             "duration_minutes": duration,
             "zoom_capacity": remote_zoom_capacity_limit(),
             "room_capacity": in_person_room_capacity_limit(campus),
@@ -408,6 +434,8 @@ def booking_available_dates(request):
     exclude_id = (request.GET.get("exclude_appointment_id") or "").strip() or None
     require_full = request.user.is_counselor
     campus = _booking_campus(request, case, exclude_id)
+    appointment = _booking_appointment(case, exclude_id)
+    session_number = _booking_session_number(request, case)
 
     available_dates = build_available_dates_for_month(
         case=case,
@@ -416,6 +444,8 @@ def booking_available_dates(request):
         exclude_appointment_id=exclude_id,
         require_full_duration=require_full,
         campus=campus,
+        session_number=session_number,
+        appointment=appointment,
     )
 
     return JsonResponse({"month": month_text, "available_dates": available_dates})

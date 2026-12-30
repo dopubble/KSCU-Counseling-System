@@ -141,6 +141,12 @@ def resolve_appointment_zoom_join_url(
     zoom = getattr(appointment, "zoom_meeting", None)
     if zoom and (zoom.join_url or "").strip():
         return sanitize_participant_zoom_url(zoom.join_url)
+    from apps.counseling.session_counseling_method import (
+        appointment_allows_case_zoom_fallback,
+    )
+
+    if not appointment_allows_case_zoom_fallback(appointment, case):
+        return ""
     case_url = (case.zoom_meeting_url or "").strip()
     return sanitize_participant_zoom_url(case_url)
 

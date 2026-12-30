@@ -136,7 +136,7 @@
                                 {{ form.counseling_method.label }} <span class="text-danger">*</span>
                             </label>
                             {{ form.counseling_method }}
-                            <div class="form-text">기본값은 사례의 현재 상담방식입니다. 해당 회기가 다르면 수정하세요.</div>
+                            <div class="form-text">기본값은 해당 회기의 상담방식입니다. 필요하면 수정하세요.</div>
                             {% if form.counseling_method.errors %}
                             <div class="text-danger small mt-1">{{ form.counseling_method.errors.0 }}</div>
                             {% endif %}

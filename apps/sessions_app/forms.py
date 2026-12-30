@@ -96,7 +96,17 @@ class CounselingJournalForm(forms.ModelForm):
             self.fields["clinical_assessment"].initial = self.instance.assessment
             self.fields["follow_up_plan"].initial = self.instance.plan
         elif self.case and not self.initial.get("counseling_method"):
-            self.fields["counseling_method"].initial = self.case.counseling_method
+            from apps.counseling.session_counseling_method import (
+                journal_default_counseling_method,
+            )
+
+            session_number = self.initial.get("session_number")
+            if session_number is None and self.is_bound:
+                session_number = self.data.get("session_number")
+            self.fields["counseling_method"].initial = journal_default_counseling_method(
+                self.case,
+                session_number,
+            )
 
         if self.is_bound and self.errors:
             for name, field in self.fields.items():

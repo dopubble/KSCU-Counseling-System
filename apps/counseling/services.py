@@ -809,6 +809,16 @@ _FROZEN_SESSION_CAMPUS_STATUSES = frozenset(
         AppointmentStatus.CANCEL_PENDING,
     }
 )
+_BLOCKING_SESSION_METHOD_STATUSES = frozenset(
+    {
+        AppointmentStatus.PENDING,
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.SCHEDULED,
+        AppointmentStatus.CANCEL_PENDING,
+        AppointmentStatus.COMPLETED,
+        AppointmentStatus.NO_SHOW,
+    }
+)
 
 
 def _preferred_session_appointment(appointments):
@@ -827,8 +837,23 @@ def _preferred_session_appointment(appointments):
     return chosen
 
 
+def _session_method_change_blocked(case: Case, session_number: int) -> str:
+    """상담방식을 바꿀 수 없으면 이유를 반환한다. 가능하면 빈 문자열."""
+    blocking = Appointment.objects.filter(
+        case=case,
+        session_number=session_number,
+        status__in=_BLOCKING_SESSION_METHOD_STATUSES,
+    ).exists()
+    if blocking:
+        return "예약이 있는 회기의 상담방식은 변경하지 않습니다."
+    if CounselingJournal.objects.filter(case=case, session_number=session_number).exists():
+        return "상담일지가 있는 회기의 상담방식은 변경하지 않습니다."
+    return ""
+
+
 def describe_session_campuses(case: Case) -> list[dict]:
     """관리자 화면용 회기별 장소. 예약이 있으면 저장된 장소, 없으면 예정 장소다."""
+    from apps.counseling.session_counseling_method import appointment_is_remote
     from apps.scheduling.in_person_room_capacity import (
         appointment_in_person_campus,
         campus_for_new_in_person_booking,
@@ -836,10 +861,13 @@ def describe_session_campuses(case: Case) -> list[dict]:
     )
 
     default_campus = campus_for_new_in_person_booking(case)
-    exceptions = {
-        row.session_number: row.in_person_campus
-        for row in case.session_campus_exceptions.all()
-    }
+    exceptions = {}
+    remote_sessions = set()
+    for row in case.session_campus_exceptions.all():
+        if (row.counseling_method or "").strip() == CounselingMethod.REMOTE:
+            remote_sessions.add(row.session_number)
+            continue
+        exceptions[row.session_number] = row.in_person_campus
     grouped: dict[int, list] = {}
     for appointment in Appointment.objects.filter(case=case).exclude(
         status=AppointmentStatus.CANCELLED
@@ -847,41 +875,80 @@ def describe_session_campuses(case: Case) -> list[dict]:
         if not appointment.session_number:
             continue
         grouped.setdefault(appointment.session_number, []).append(appointment)
+    journal_sessions = set(
+        CounselingJournal.objects.filter(case=case).values_list(
+            "session_number", flat=True
+        )
+    )
 
     rows = []
+    campus_options = [
+        (IN_PERSON_CAMPUS_JONGNO, "종로캠퍼스"),
+        (IN_PERSON_CAMPUS_GURO, "구로캠퍼스"),
+    ]
     for number in range(1, (case.total_sessions or 0) + 1):
         appointment = _preferred_session_appointment(grouped.get(number, []))
         exception = exceptions.get(number) or ""
-        frozen = (
+        remote_exception = number in remote_sessions
+        appointment_remote = appointment is not None and appointment_is_remote(appointment)
+        method_block_reason = ""
+        if appointment is not None and appointment.status in _BLOCKING_SESSION_METHOD_STATUSES:
+            method_block_reason = "예약이 있는 회기의 상담방식은 변경하지 않습니다."
+        elif number in journal_sessions:
+            method_block_reason = "상담일지가 있는 회기의 상담방식은 변경하지 않습니다."
+        method_editable = not method_block_reason
+        campus_frozen = (
             appointment is not None
             and appointment.status in _FROZEN_SESSION_CAMPUS_STATUSES
+        ) or appointment_remote
+        campus_editable = (not campus_frozen) and (
+            method_editable or (appointment is not None and not appointment_remote)
         )
-        if appointment is not None:
+        if appointment_remote or (remote_exception and appointment is None):
+            selected = CounselingMethod.REMOTE
+            place_label = "비대면"
+            place_kind = "실제" if appointment is not None else "예정"
+            status_label = (
+                appointment.get_status_display() if appointment is not None else "예약 없음"
+            )
+        elif appointment is not None:
             selected = appointment_in_person_campus(appointment)
             place_kind = "실제"
+            place_label = in_person_campus_label(selected)
             status_label = appointment.get_status_display()
         else:
             selected = exception or default_campus
             if selected not in (IN_PERSON_CAMPUS_JONGNO, IN_PERSON_CAMPUS_GURO):
                 selected = default_campus
             place_kind = "예정"
+            place_label = in_person_campus_label(selected)
             status_label = "예약 없음"
+        options = list(campus_options)
+        if method_editable:
+            options.append((CounselingMethod.REMOTE, "비대면"))
+        editable = campus_editable or method_editable
+        locked_reason = ""
+        if not editable:
+            if appointment_remote:
+                locked_reason = method_block_reason or "예약이 있는 회기의 상담방식은 변경하지 않습니다."
+            elif campus_frozen:
+                locked_reason = "완료되었거나 취소 대기 중인 예약은 장소를 바꾸지 않습니다."
+            else:
+                locked_reason = method_block_reason
         rows.append(
             {
                 "session_number": number,
                 "place_kind": place_kind,
-                "place_label": in_person_campus_label(selected),
+                "place_label": place_label,
                 "selected": selected,
-                "is_exception": selected != default_campus or (
-                    exception not in ("", default_campus)
-                ),
+                "is_exception": selected == CounselingMethod.REMOTE
+                or selected != default_campus
+                or exception not in ("", default_campus),
                 "status_label": status_label,
-                "editable": not frozen,
-                "locked_reason": (
-                    "완료되었거나 취소 대기 중인 예약은 장소를 바꾸지 않습니다."
-                    if frozen
-                    else ""
-                ),
+                "editable": editable,
+                "method_editable": method_editable,
+                "options": options if editable else [],
+                "locked_reason": locked_reason,
                 "default_label": in_person_campus_label(default_campus),
             }
         )
@@ -907,8 +974,14 @@ def set_session_in_person_campus(
         campus_for_new_in_person_booking,
         ensure_in_person_room_capacity,
     )
+    from apps.counseling.session_counseling_method import (
+        appointment_is_remote,
+        lock_case_for_session_change,
+        session_has_remote_exception,
+    )
     from apps.scheduling.services import AppointmentServiceError
 
+    case = lock_case_for_session_change(case)
     if case.counseling_method != CounselingMethod.IN_PERSON:
         raise ValueError("대면 사례만 회기 장소를 지정할 수 있습니다.")
     try:
@@ -935,6 +1008,12 @@ def set_session_in_person_campus(
     appointment = _preferred_session_appointment(list(appointment))
     if appointment is not None and appointment.status in _FROZEN_SESSION_CAMPUS_STATUSES:
         raise ValueError("완료되었거나 취소 대기 중인 예약의 장소는 변경하지 않습니다.")
+    if appointment is not None and appointment_is_remote(appointment):
+        raise ValueError("비대면으로 지정된 회기의 장소는 변경하지 않습니다.")
+    if session_has_remote_exception(case, number):
+        blocked = _session_method_change_blocked(case, number)
+        if blocked:
+            raise ValueError(blocked)
 
     changed = False
     if appointment is not None and appointment_in_person_campus(appointment) != target:
@@ -952,9 +1031,47 @@ def set_session_in_person_campus(
         SessionCampusException.objects.update_or_create(
             case=case,
             session_number=number,
-            defaults={"in_person_campus": target},
+            defaults={"in_person_campus": target, "counseling_method": ""},
         )
     return appointment, changed
+
+
+@transaction.atomic
+def set_session_remote_method_exception(case: Case, session_number) -> SessionCampusException:
+    """대면 사례의 예약 없는 회기만 비대면 예외로 지정한다.
+
+    저장과 예약이 겹치지 않게 사례 행을 잠근다.
+    """
+    from apps.counseling.session_counseling_method import lock_case_for_session_change
+
+    case = lock_case_for_session_change(case)
+    if case.counseling_method != CounselingMethod.IN_PERSON:
+        raise ValueError("대면 사례만 회기를 비대면으로 지정할 수 있습니다.")
+    try:
+        number = int(session_number)
+    except (TypeError, ValueError):
+        raise ValueError("회기를 확인해 주세요.") from None
+    if number < 1 or number > (case.total_sessions or 0):
+        raise ValueError("해당 사례의 회기 범위 안에서만 상담방식을 지정할 수 있습니다.")
+
+    Appointment.objects.select_for_update().filter(
+        case=case,
+        session_number=number,
+    ).exists()
+    blocked = _session_method_change_blocked(case, number)
+    if blocked:
+        raise ValueError(blocked)
+
+    SessionCampusException.objects.select_for_update().filter(
+        case=case,
+        session_number=number,
+    ).first()
+    exception, _created = SessionCampusException.objects.update_or_create(
+        case=case,
+        session_number=number,
+        defaults={"counseling_method": CounselingMethod.REMOTE, "in_person_campus": ""},
+    )
+    return exception
 
 
 def sync_case_counseling_method_from_application(application: CounselingApplication) -> None:
@@ -1280,9 +1397,11 @@ def get_client_home_dashboard(user: User) -> dict[str, Any] | None:
     for apt in recent_list:
         case = apt.case
         zoom_url = _resolve_appointment_zoom_url(apt, case)
+        from apps.counseling.session_counseling_method import appointment_is_remote
+
         show_zoom = (
             apt.status == AppointmentStatus.CONFIRMED
-            and case.counseling_method == CounselingMethod.REMOTE
+            and appointment_is_remote(apt)
             and bool(zoom_url)
         )
         zoom_schedule_ended = show_zoom and appointment_zoom_schedule_has_ended(apt)
@@ -2034,6 +2153,18 @@ def _resolve_appointment_zoom_url(
     return resolve_appointment_zoom_join_url(appointment, case)
 
 
+def _session_card_counseling_method(case, session_number, appointment) -> str:
+    from apps.counseling.session_counseling_method import (
+        session_counseling_method_for_booking,
+    )
+
+    return session_counseling_method_for_booking(
+        case,
+        session_number=session_number,
+        appointment=appointment,
+    )
+
+
 def build_case_session_cards(case: Case) -> list[CaseSessionCard]:
     """
     사례의 total_sessions만큼 회기 슬롯(1..N)을 생성하고,
@@ -2154,7 +2285,11 @@ def build_case_session_cards(case: Case) -> list[CaseSessionCard]:
                 termination_record=termination_record if session_number == total else None,
                 counselor_assigned=counselor_assigned,
                 total_sessions=total,
-                counseling_method=case.counseling_method,
+                counseling_method=_session_card_counseling_method(
+                    case,
+                    session_number,
+                    appointment,
+                ),
                 case_closed=case.status == CaseStatus.CLOSED,
                 records_submitted=case.records_submitted_at is not None,
                 zoom_url=_resolve_appointment_zoom_url(appointment, case)

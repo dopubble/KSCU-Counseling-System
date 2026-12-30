@@ -16,7 +16,7 @@
     <div class="site-page-heading mt-4">
         <h1 class="h4 fw-semibold site-page-title mb-1">{{ page_title }}</h1>
         <p class="text-muted small mb-0">
-            {{ session_number }}회기 · {{ case.get_counseling_method_display }}
+            {{ session_number }}회기 · {{ booking_method_label|default:case.get_counseling_method_display }}
             {% if is_confirmed_change %}
             — 변경 요청은 상담사 확인 후 반영됩니다.
             {% else %}

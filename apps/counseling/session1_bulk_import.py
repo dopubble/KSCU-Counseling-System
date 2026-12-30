@@ -30,6 +30,10 @@ from apps.counseling.services import assign_counselor, reassign_counselor
 from apps.documents.models import SessionMaterial
 from apps.scheduling.forms import DEFAULT_APPOINTMENT_DURATION_MINUTES
 from apps.scheduling.models import Appointment, AppointmentStatus
+from apps.counseling.session_counseling_method import (
+    appointment_is_remote,
+    stored_method_for_new_appointment,
+)
 from apps.scheduling.services import confirm_appointment_with_zoom
 from apps.scheduling.utils import ZoomAPIError, ZoomNotConfiguredError
 
@@ -467,9 +471,10 @@ def _import_one_row(
         status=AppointmentStatus.PENDING,
         session_number=1,
         request_message="관리자 일괄 1회기 매칭 주입",
+        counseling_method=stored_method_for_new_appointment(case, 1),
     )
 
-    use_zoom = with_zoom and case.counseling_method == CounselingMethod.REMOTE
+    use_zoom = with_zoom and appointment_is_remote(appointment)
     if use_zoom:
         try:
             confirm_appointment_with_zoom(appointment, notify=False)
@@ -997,8 +1002,6 @@ def repair_session1_confirmations_from_roster(
         expected_label = _local_slot_label(row.first_session)
         expected_day = _local_slot_label(row.first_session).split()[0]
         roster_day = datetime.strptime(expected_day, "%Y-%m-%d").date()
-        is_remote = case.counseling_method == CounselingMethod.REMOTE
-
         session1_candidates = _find_roster_session1_appointments(client, row.counselor_name)
         appointment = _pick_canonical_session1(
             session1_candidates,
@@ -1019,6 +1022,12 @@ def repair_session1_confirmations_from_roster(
             appointment.case = case
             appointment.counselor = case.counselor
             appointment.save(update_fields=["case", "counselor", "updated_at"])
+
+        is_remote = (
+            appointment_is_remote(appointment)
+            if appointment
+            else case.counseling_method == CounselingMethod.REMOTE
+        )
 
         if not appointment:
             if dry_run:
@@ -1041,7 +1050,9 @@ def repair_session1_confirmations_from_roster(
                     status=AppointmentStatus.PENDING,
                     session_number=1,
                     request_message="1회기 로스터 복구",
+                    counseling_method=stored_method_for_new_appointment(case, 1),
                 )
+                is_remote = appointment_is_remote(appointment)
                 if is_remote:
                     confirm_appointment_with_zoom(appointment, notify=False)
                 else:
@@ -1489,8 +1500,9 @@ def force_client_session1_schedule(
             status=AppointmentStatus.PENDING,
             session_number=1,
             request_message="1회기 일정 강제 설정",
+            counseling_method=stored_method_for_new_appointment(case, 1),
         )
-        if case.counseling_method == CounselingMethod.REMOTE:
+        if appointment_is_remote(appointment):
             confirm_appointment_with_zoom(appointment, notify=False)
         else:
             appointment.status = AppointmentStatus.CONFIRMED

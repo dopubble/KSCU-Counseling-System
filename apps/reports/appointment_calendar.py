@@ -13,6 +13,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.counseling.models import CounselingMethod
+from apps.counseling.session_counseling_method import (
+    appointment_counseling_method,
+    appointment_is_remote,
+)
 from apps.scheduling.constants import (
     DEFAULT_APPOINTMENT_DURATION_MINUTES,
     DEFAULT_ZOOM_HOST_BUFFER_MINUTES,
@@ -560,7 +564,7 @@ def build_calendar_events(
     intervals: list[CalendarInterval] = []
     for apt in qs:
         try:
-            is_remote = apt.case.counseling_method == CounselingMethod.REMOTE
+            is_remote = appointment_is_remote(apt)
             start_at = _calendar_localtime(apt.scheduled_at)
             duration = apt.duration_minutes or DEFAULT_APPOINTMENT_DURATION_MINUTES
             if duration <= 0:
@@ -661,7 +665,7 @@ def build_calendar_events(
                 "zoom_host_mismatch": host_mismatch,
                 "zoom_account_kind": account_kind,
                 "zoom_url": zoom_url,
-                "counseling_method": apt.case.counseling_method,
+                "counseling_method": appointment_counseling_method(apt),
                 "in_person_campus": apt.in_person_campus,
                 "in_person_floor_marker": floor_marker,
                 "status": apt.status,
