@@ -24,6 +24,9 @@ from apps.counseling.models import (
     TrainingEnrollmentStatus,
 )
 from apps.counseling.training_certificate import get_training_certificate_approval_status
+from apps.counseling.training_certificate_list import (
+    valid_certificate_approval_enrollment_ids,
+)
 from apps.counseling.training_enrollment import (
     counselor_training_enrollments,
     resolve_legacy_counselor_training_enrollment,
@@ -302,6 +305,7 @@ def admin_training_progress(request):
         enrollment_ids = [entry["enrollment"].pk for entry in entries]
         summaries = record_submission_summaries(enrollment_ids)
         submissions = enrollment_record_submissions(enrollment_ids)
+        valid_approval_ids = valid_certificate_approval_enrollment_ids(entries)
         for entry in entries:
             rows.append(
                 {
@@ -312,6 +316,7 @@ def admin_training_progress(request):
                     "display": _list_display(entry["progress"]),
                     "record_submission": summaries[entry["enrollment"].pk],
                     "record_cases": submissions[entry["enrollment"].pk],
+                    "certificate_can_revoke": entry["enrollment"].pk in valid_approval_ids,
                 }
             )
 

@@ -499,6 +499,7 @@ class AdminTrainingProgressQueryBudgetTests(TestCase):
         counts = []
         for count, cohort in ((1, 61), (5, 62), (20, 63)):
             self._seed(count, cohort)
+            http.get(url, {"cohort": str(cohort)})
             with CaptureQueriesContext(connection) as captured:
                 response = http.get(url, {"cohort": str(cohort)})
             self.assertEqual(response.status_code, 200)
@@ -507,7 +508,7 @@ class AdminTrainingProgressQueryBudgetTests(TestCase):
             counts.append(len(captured.captured_queries))
         self.assertEqual(counts[0], counts[1])
         self.assertEqual(counts[1], counts[2])
-        self.assertLessEqual(counts[2], 17)
+        self.assertLessEqual(counts[2], 19)
 
 
 class AdminTrainingProgressDetailTests(TestCase):

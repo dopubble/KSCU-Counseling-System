@@ -229,10 +229,13 @@ def _write_supervision_buckets(figures: dict, buckets: dict[str, int]) -> None:
     figures["training_completed_label"] = format_training_minutes(completed)
 
 
-def _recognized_supervision_buckets(counselor, cohort, credit: dict) -> tuple[dict[str, int], str, bool]:
+def _recognized_supervision_buckets(
+    counselor, cohort, credit: dict, counts=None
+) -> tuple[dict[str, int], str, bool]:
     """표시 시간과 맞는 방식별 분. 세 번째는 방식별 행으로 나눌지다."""
     buckets = _zero_supervision_buckets()
-    counts = _present_method_counts(counselor, cohort)
+    if counts is None:
+        counts = _present_method_counts(counselor, cohort)
     if credit["recognized_count"] == 0:
         for method, count in counts.items():
             if method not in buckets:
@@ -823,7 +826,9 @@ def _context_including_excluded_supervisors(counselor, context: dict) -> dict | 
     return cloned
 
 
-def current_certificate_hashes(counselor, context: dict) -> list[str]:
+def current_certificate_hashes(
+    counselor, context: dict, *, excluded_supervisor_label=None
+) -> list[str]:
     """지금 실적으로 인정하는 hash.
 
     Enrollment context의 현재 값은 certificate-metrics-v3다.
@@ -833,7 +838,13 @@ def current_certificate_hashes(counselor, context: dict) -> list[str]:
     """
     current = calculate_training_certificate_hash(counselor, context)
     hashes = [current]
-    previous = _context_including_excluded_supervisors(counselor, context)
+    if excluded_supervisor_label is None:
+        previous = _context_including_excluded_supervisors(counselor, context)
+    elif excluded_supervisor_label == _supervisor_label(context):
+        previous = None
+    else:
+        previous = dict(context)
+        previous["supervisor_label"] = excluded_supervisor_label
     if previous is not None:
         previous_hash = calculate_training_certificate_hash(counselor, previous)
         if previous_hash not in hashes:

@@ -114,6 +114,15 @@
                         </td>
                         <td class="text-nowrap fw-semibold">{{ row.display.training_time_label }}</td>
                         <td class="text-nowrap">
+                            {% if row.certificate_can_revoke %}
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-danger"
+                                    data-certificate-revoke
+                                    data-revoke-url="{% url 'admin_panel:enrollment_training_certificate_revoke' row.enrollment.pk %}"
+                                    data-counselor-name="{{ row.counselor.name }}">
+                                승인 취소
+                            </button>
+                            {% else %}
                             <button type="button"
                                     class="btn btn-sm btn-outline-primary"
                                     data-certificate-manage
@@ -123,6 +132,7 @@
                                     data-counselor-name="{{ row.counselor.name }}">
                                 승인관리
                             </button>
+                            {% endif %}
                         </td>
                     </tr>
                     <tr id="record-submission-{{ row.enrollment.pk }}"
@@ -190,6 +200,27 @@
                     {% csrf_token %}
                     <input type="hidden" name="return_to" value="training_progress_list">
                     <button type="submit" class="btn btn-primary d-none" id="certificateManageAction"></button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="certificateRevokeModal" tabindex="-1" aria-labelledby="certificateRevokeTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h5 class="modal-title" id="certificateRevokeTitle">수련확인증 승인 취소</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0">수련확인증 승인을 취소하시겠습니까? 승인 취소 즉시 수련확인증 출력이 제한됩니다.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">취소</button>
+                <form id="certificateRevokeForm" method="post" class="mb-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="return_to" value="training_progress_list">
+                    <button type="submit" class="btn btn-danger">승인 취소</button>
                 </form>
             </div>
         </div>
@@ -268,6 +299,19 @@
                 message.textContent = "승인 상태를 확인하지 못했습니다.";
                 resetAction();
             });
+        });
+    });
+
+    var revokeModalElement = document.getElementById("certificateRevokeModal");
+    var revokeForm = document.getElementById("certificateRevokeForm");
+    if (!revokeModalElement || !revokeForm) {
+        return;
+    }
+    var revokeModal = new bootstrap.Modal(revokeModalElement);
+    document.querySelectorAll("[data-certificate-revoke]").forEach(function (button) {
+        button.addEventListener("click", function () {
+            revokeForm.setAttribute("action", button.getAttribute("data-revoke-url"));
+            revokeModal.show();
         });
     });
 })();
