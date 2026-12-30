@@ -1,5 +1,5 @@
 /*
- * 예약 추가 화면에서만 사례의 상담사·내담자·대면 장소를 입력칸에 채운다.
+ * 예약 추가 화면에서만 사례의 상담사·내담자·대면 장소·상담방식을 입력칸에 채운다.
  * 저장은 기존 폼 제출을 그대로 사용한다.
  */
 (function () {
@@ -14,6 +14,7 @@
     const clientInput = document.getElementById("id_client");
     const campusSelect = document.getElementById("id_in_person_campus");
     const sessionInput = document.getElementById("id_session_number");
+    const methodInput = document.getElementById("id_counseling_method");
     const $ = window.django && window.django.jQuery;
     if (!defaultsUrl || !form || !caseInput || !counselorInput || !clientInput || !campusSelect || !$) {
         return;
@@ -159,6 +160,13 @@
         applyCampus(initialCampus);
     }
 
+    function applyCounselingMethod(value) {
+        if (!methodInput) {
+            return;
+        }
+        methodInput.value = value || "";
+    }
+
     function finish(serial) {
         if (serial !== requestSerial) {
             return;
@@ -200,6 +208,7 @@
         }
         campusChoiceRequired = false;
         applyCampus(payload.in_person_campus || initialCampus);
+        applyCounselingMethod(payload.counseling_method);
         clearError();
         finish(serial);
     }
@@ -221,6 +230,7 @@
                 campusChoiceRequired = false;
                 clearParties();
                 restoreManualCampus();
+                applyCounselingMethod("");
                 clearError();
             }
             return;

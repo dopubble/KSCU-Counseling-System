@@ -360,18 +360,25 @@ class AppointmentAdminForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if "in_person_floor_label" not in self.fields:
-            return cleaned
         case = cleaned.get("case")
         appointment = self.instance
         if case is not None:
             appointment.case = case
         appointment.session_number = cleaned.get("session_number") or appointment.session_number
-        appointment.counseling_method = (
-            cleaned.get("counseling_method")
-            if "counseling_method" in cleaned
-            else appointment.counseling_method
-        )
+        if case is not None and not appointment.pk:
+            appointment.counseling_method = stored_method_for_new_appointment(
+                case,
+                appointment.session_number,
+            )
+            cleaned["counseling_method"] = appointment.counseling_method
+        else:
+            appointment.counseling_method = (
+                cleaned.get("counseling_method")
+                if "counseling_method" in cleaned
+                else appointment.counseling_method
+            )
+        if "in_person_floor_label" not in self.fields:
+            return cleaned
         if not appointment_is_in_person_for_admin(appointment, case):
             cleaned["in_person_floor_label"] = ""
         return cleaned
@@ -411,7 +418,7 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
             from django.core.exceptions import PermissionDenied
 
             raise PermissionDenied(RECORDS_LOCKED_MESSAGE)
-        if not change and obj.case_id and not (obj.counseling_method or "").strip():
+        if not change and obj.case_id:
             case = Case.objects.filter(pk=obj.case_id).first()
             if case is not None:
                 obj.counseling_method = stored_method_for_new_appointment(
@@ -551,6 +558,9 @@ class AppointmentAdmin(RecordsSubmittedLockMixin, admin.ModelAdmin):
                 "client_id": str(client.pk) if client else "",
                 "client_label": str(client) if client else "",
                 "in_person_campus": campus_for_new_in_person_booking(
+                    case, raw_session
+                ),
+                "counseling_method": stored_method_for_new_appointment(
                     case, raw_session
                 ),
                 "session_number": raw_session,
