@@ -11,10 +11,13 @@ from apps.counseling.models import (
     CounselingApplication,
     CounselingMethod,
 )
+from apps.counseling.forms import PRESENTATION_POST_CASE_OTHER
 from apps.counseling.presentation_board import (
     default_presentation_post_title,
     format_presentation_comment_content,
 )
+from apps.counseling.training_certificate import own_case_supervision_post_count
+from apps.counseling.training_progress import get_counselor_training_progress
 
 MINIMAL_PDF = (
     b"%PDF-1.4\n"
@@ -886,10 +889,17 @@ class PresentationBoardTests(TestCase):
         response = client.get(reverse("counselor:presentation_board"))
         self.assertContains(response, "CASE-OWN · 김**자 · 진로상담")
         self.assertContains(response, str(own.pk))
+        self.assertContains(response, "기타")
         self.assertNotContains(response, "김내담자")
         self.assertNotContains(response, "CASE-OTHER")
         self.assertNotContains(response, str(other.pk))
         self.assertNotContains(response, "박다른사람")
+        body = response.content.decode()
+        self.assertLess(body.index(str(own.pk)), body.index(f'value="{PRESENTATION_POST_CASE_OTHER}"'))
+        self.assertLess(
+            body.index(f'value="{PRESENTATION_POST_CASE_OTHER}"'),
+            body.index(">기타</option>"),
+        )
 
     def test_create_rejects_another_counselors_case(self):
         other = self._owned_case(self.counselor_b, "CASE-NOT-MINE")
@@ -922,6 +932,59 @@ class PresentationBoardTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(CasePresentationPost.objects.count(), 0)
+
+    def test_create_with_other_saves_unlinked_post(self):
+        self._owned_case(self.counselor_a, "CASE-OTHER-OPT")
+        client = Client()
+        client.force_login(self.counselor_a)
+        response = client.post(
+            reverse("counselor:presentation_board_post_create"),
+            {
+                "cohort": "1",
+                "title": "무시되는 제목",
+                "content": "기타 본문",
+                "case": PRESENTATION_POST_CASE_OTHER,
+                "file": self._pdf("other.pdf"),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        post = CasePresentationPost.objects.get()
+        self.assertIsNone(post.case_id)
+        self.assertEqual(post.title, default_presentation_post_title("발표자"))
+        self.assertEqual(post.content, "기타 본문")
+        self.assertTrue(post.file)
+        detail = client.get(
+            reverse("counselor:presentation_board_detail", args=[post.pk])
+        )
+        self.assertContains(detail, "담당 사례가 연결되지 않은 게시글입니다.")
+        self.assertContains(detail, "필요한 경우 담당 사례를 연결해 주세요.")
+
+    def test_other_post_counts_toward_existing_training_credit(self):
+        self._owned_case(self.counselor_a, "CASE-CREDIT")
+        client = Client()
+        client.force_login(self.counselor_a)
+        before = get_counselor_training_progress(self.counselor_a)
+        self.assertEqual(before["case_report_submitted_count"], 0)
+        self.assertEqual(own_case_supervision_post_count(self.counselor_a, cohort=1), 0)
+
+        response = client.post(
+            reverse("counselor:presentation_board_post_create"),
+            {
+                "cohort": "1",
+                "title": default_presentation_post_title("발표자"),
+                "content": "",
+                "case": PRESENTATION_POST_CASE_OTHER,
+                "file": self._pdf("credit.pdf"),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        post = CasePresentationPost.objects.get()
+        self.assertIsNone(post.case_id)
+
+        progress = get_counselor_training_progress(self.counselor_a)
+        self.assertEqual(progress["case_report_required_count"], 1)
+        self.assertEqual(progress["case_report_submitted_count"], 1)
+        self.assertEqual(own_case_supervision_post_count(self.counselor_a, cohort=1), 1)
 
     def test_create_allows_multiple_posts_for_same_case(self):
         case = self._owned_case(self.counselor_a, "CASE-ONCE")
@@ -976,7 +1039,8 @@ class PresentationBoardTests(TestCase):
         detail = client.get(
             reverse("counselor:presentation_board_detail", args=[post.pk])
         )
-        self.assertContains(detail, "수련실적 반영을 위해 담당 사례를 연결해 주세요.")
+        self.assertContains(detail, "담당 사례가 연결되지 않은 게시글입니다.")
+        self.assertContains(detail, "필요한 경우 담당 사례를 연결해 주세요.")
         self.assertContains(detail, "CASE-LINK · 연**담 · 진로상담")
 
         response = client.post(
@@ -1007,7 +1071,7 @@ class PresentationBoardTests(TestCase):
         )
         self.assertNotContains(
             linked,
-            "수련실적 반영을 위해 담당 사례를 연결해 주세요.",
+            "담당 사례가 연결되지 않은 게시글입니다.",
         )
         self.assertContains(linked, f'value="{case.pk}" selected')
 
@@ -1032,7 +1096,7 @@ class PresentationBoardTests(TestCase):
         detail = client.get(
             reverse("counselor:presentation_board_detail", args=[post.pk])
         )
-        self.assertNotContains(detail, "수련실적 반영을 위해 담당 사례를 연결해 주세요.")
+        self.assertNotContains(detail, "담당 사례가 연결되지 않은 게시글입니다.")
         response = client.post(
             reverse("counselor:presentation_board_post_case", args=[post.pk]),
             {"case": str(own_for_peer.pk)},

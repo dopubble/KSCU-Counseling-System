@@ -932,6 +932,18 @@ def case_report_choice_label(case) -> str:
     return " · ".join(parts)
 
 
+PRESENTATION_POST_CASE_OTHER = "other"
+
+
+def presentation_post_case_choices(author, *, cohort=None):
+    """작성 화면 담당 사례 선택지. 기존 기수 조회 결과 뒤에 기타를 붙인다."""
+    choices = [("", "담당 사례를 선택해 주세요")]
+    for case in counselor_case_queryset(author, cohort=cohort):
+        choices.append((str(case.pk), case_report_choice_label(case)))
+    choices.append((PRESENTATION_POST_CASE_OTHER, "기타"))
+    return choices
+
+
 class PresentationBoardPostCaseForm(forms.Form):
     """기존 사례발표 글에 담당 사례를 연결한다."""
 
@@ -999,11 +1011,10 @@ class PresentationBoardPostForm(forms.Form):
             attrs={"class": "form-control", "accept": ACCEPT_ATTR}
         ),
     )
-    case = forms.ModelChoiceField(
+    case = forms.ChoiceField(
         label="담당 사례",
-        queryset=Case.objects.none(),
         required=True,
-        empty_label="담당 사례를 선택해 주세요",
+        choices=(),
         widget=forms.Select(
             attrs={"class": "form-select", "id": "presentationPostCase"}
         ),
@@ -1016,14 +1027,23 @@ class PresentationBoardPostForm(forms.Form):
         super().__init__(*args, **kwargs)
         if author_name:
             self.fields["title"].initial = default_presentation_post_title(author_name)
-        case_field = self.fields["case"]
-        case_field.queryset = counselor_case_queryset(author, cohort=cohort)
-        case_field.label_from_instance = case_report_choice_label
+        self.fields["case"].choices = presentation_post_case_choices(
+            author, cohort=cohort
+        )
 
     def clean_case(self):
-        case = self.cleaned_data.get("case")
-        if case is None or self.author is None:
-            return case
+        raw = self.cleaned_data.get("case")
+        if raw == PRESENTATION_POST_CASE_OTHER:
+            return None
+        if not raw or self.author is None:
+            return None
+        case = (
+            counselor_case_queryset(self.author, cohort=self.cohort)
+            .filter(pk=raw)
+            .first()
+        )
+        if case is None:
+            raise forms.ValidationError("본인 담당 사례만 연결할 수 있습니다.")
         if case.counselor_id != self.author.pk:
             raise forms.ValidationError("본인 담당 사례만 연결할 수 있습니다.")
         if not presentation_case_matches_cohort(case, self.cohort, author=self.author):
