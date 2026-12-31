@@ -1070,6 +1070,77 @@ class PresentationBoardPostForm(forms.Form):
         return file_obj
 
 
+class PresentationBoardPostEditForm(forms.Form):
+    """사례발표 게시글 수정. 제목은 자동 설정이고, 파일은 새로 올릴 때만 교체한다."""
+
+    ALLOWED_EXTENSIONS = PresentationBoardPostForm.ALLOWED_EXTENSIONS
+    MAX_FILE_SIZE = PresentationBoardPostForm.MAX_FILE_SIZE
+    ACCEPT_ATTR = PresentationBoardPostForm.ACCEPT_ATTR
+    INVALID_TYPE_MESSAGE = PresentationBoardPostForm.INVALID_TYPE_MESSAGE
+    MAX_SIZE_MESSAGE = PresentationBoardPostForm.MAX_SIZE_MESSAGE
+
+    title = forms.CharField(
+        label="제목",
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control bg-light",
+                "id": "presentationPostEditTitle",
+                "readonly": "readonly",
+            }
+        ),
+    )
+    content = forms.CharField(
+        label="내용",
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "id": "presentationPostEditContent",
+                "rows": 3,
+                "placeholder": "안내 사항이 있으면 입력해 주세요. (선택)",
+            }
+        ),
+    )
+    file = forms.FileField(
+        label="수퍼비전보고서 파일",
+        required=False,
+        widget=forms.ClearableFileInput(
+            attrs={
+                "class": "form-control",
+                "id": "presentationPostEditFile",
+                "accept": ACCEPT_ATTR,
+            }
+        ),
+    )
+
+    def __init__(self, *args, author_name: str = "", **kwargs):
+        self.author_name = author_name
+        super().__init__(*args, **kwargs)
+        if author_name:
+            self.fields["title"].initial = default_presentation_post_title(author_name)
+
+    def clean_title(self):
+        if self.author_name:
+            return default_presentation_post_title(self.author_name)
+        title = (self.cleaned_data.get("title") or "").strip()
+        if not title:
+            raise forms.ValidationError("제목을 입력해 주세요.")
+        return title
+
+    def clean_file(self):
+        file_obj = self.cleaned_data.get("file")
+        if not file_obj:
+            return None
+        ext = os.path.splitext(file_obj.name)[1].lower()
+        if ext not in self.ALLOWED_EXTENSIONS:
+            raise forms.ValidationError(self.INVALID_TYPE_MESSAGE)
+        if file_obj.size > self.MAX_FILE_SIZE:
+            raise forms.ValidationError(self.MAX_SIZE_MESSAGE)
+        return file_obj
+
+
 class PresentationBoardCommentForm(forms.Form):
     """사례발표 게시판 — 사례개념화보고서 댓글 (간단 코멘트 + 파일)."""
 

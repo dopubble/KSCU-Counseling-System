@@ -261,6 +261,13 @@ def user_can_delete_presentation_post(user: User, post: CasePresentationPost) ->
     return post.author_id == user.pk and counselor_profile_cohort_matches(user, post.cohort)
 
 
+def user_can_edit_presentation_post(user: User, post: CasePresentationPost) -> bool:
+    """게시글 수정은 작성자 본인만, 삭제와 같은 기수 조건으로 허용한다."""
+    if user_is_platform_staff(user):
+        return False
+    return post.author_id == user.pk and counselor_profile_cohort_matches(user, post.cohort)
+
+
 def user_can_comment_on_presentation_post(user: User, post: CasePresentationPost) -> bool:
     """댓글은 기존과 같이 현재 프로필 기수, 또는 관리자·수퍼바이저만 작성한다."""
     if not user_can_view_presentation_board(user, post.cohort):

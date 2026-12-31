@@ -21,6 +21,7 @@ from apps.counseling.forms import (
     PresentationBoardCommentEditForm,
     PresentationBoardCommentForm,
     PresentationBoardPostCaseForm,
+    PresentationBoardPostEditForm,
     PresentationBoardPostForm,
 )
 from apps.counseling.models import (
@@ -49,6 +50,7 @@ from apps.counseling.presentation_board import (
     user_can_delete_presentation_comment,
     user_can_delete_presentation_post,
     user_can_edit_presentation_comment,
+    user_can_edit_presentation_post,
     user_can_view_presentation_board,
     user_is_platform_staff,
     user_is_supervisor_viewer,
@@ -372,6 +374,18 @@ def presentation_board_detail(request, post_pk):
             "comment_form": PresentationBoardCommentForm(),
             "can_comment": can_comment,
             "can_delete_post": user_can_delete_presentation_post(request.user, post),
+            "can_edit_post": user_can_edit_presentation_post(request.user, post),
+            "edit_form": (
+                PresentationBoardPostEditForm(
+                    author_name=request.user.name,
+                    initial={
+                        "title": post.title,
+                        "content": post.content,
+                    },
+                )
+                if user_can_edit_presentation_post(request.user, post)
+                else None
+            ),
             "is_staff_viewer": user_is_platform_staff(request.user),
             "is_supervisor_viewer": user_is_supervisor_viewer(request.user),
             "is_author": post.author_id == request.user.pk,
@@ -456,6 +470,40 @@ def presentation_board_post_case_edit(request, post_pk):
     post.case = form.cleaned_data["case"]
     post.save(update_fields=["case", "updated_at"])
     messages.success(request, "담당 사례를 연결했습니다.")
+    return redirect("counselor:presentation_board_detail", post_pk=post.pk)
+
+
+@counselor_required
+@require_POST
+def presentation_board_post_edit(request, post_pk):
+    """작성자 본인만 본문과 첨부파일을 수정한다. 기수·사례·댓글은 바꾸지 않는다."""
+    post = get_object_or_404(CasePresentationPost, pk=post_pk)
+    require_presentation_board_access(request.user, post.cohort)
+    if not user_can_edit_presentation_post(request.user, post):
+        raise PermissionDenied("본인 게시글만 수정할 수 있습니다.")
+
+    form = PresentationBoardPostEditForm(
+        request.POST,
+        request.FILES,
+        author_name=request.user.name,
+    )
+    if not form.is_valid():
+        for errors in form.errors.values():
+            if errors:
+                messages.error(request, errors[0])
+                break
+        return redirect("counselor:presentation_board_detail", post_pk=post.pk)
+
+    post.content = (form.cleaned_data.get("content") or "").strip()
+    update_fields = ["content", "updated_at"]
+    new_file = form.cleaned_data.get("file")
+    if new_file:
+        if post.file:
+            post.file.delete(save=False)
+        post.file = new_file
+        update_fields.append("file")
+    post.save(update_fields=update_fields)
+    messages.success(request, "게시글이 수정되었습니다.")
     return redirect("counselor:presentation_board_detail", post_pk=post.pk)
 
 

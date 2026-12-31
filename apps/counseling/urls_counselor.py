@@ -42,6 +42,11 @@ urlpatterns = [
         name="presentation_board_post_case",
     ),
     path(
+        "presentation-board/post/<uuid:post_pk>/edit/",
+        views_presentation_board.presentation_board_post_edit,
+        name="presentation_board_post_edit",
+    ),
+    path(
         "presentation-board/post/<uuid:post_pk>/delete/",
         views_presentation_board.presentation_board_post_delete,
         name="presentation_board_post_delete",

@@ -1126,3 +1126,138 @@ class PresentationBoardTests(TestCase):
         self.assertEqual(second.case_id, case.pk)
         self.assertEqual(first.title, "레거시1")
         self.assertEqual(second.content, "둘")
+
+    def test_author_can_edit_content_and_keep_existing_file(self):
+        case = self._owned_case(self.counselor_a, "CASE-EDIT")
+        post = self._create_post(
+            case=case,
+            title=default_presentation_post_title("발표자"),
+            content="원래 본문",
+            file=self._pdf("keep.pdf"),
+        )
+        comment = CasePresentationComment.objects.create(
+            post=post,
+            author=self.counselor_b,
+            content="기존 개념화",
+        )
+        created_at = post.created_at
+        original_name = post.file.name
+        original_bytes = post.file.read()
+        client = Client()
+        client.force_login(self.counselor_a)
+        detail = client.get(reverse("counselor:presentation_board_detail", args=[post.pk]))
+        self.assertContains(detail, "게시글 수정")
+        self.assertContains(detail, "게시글 삭제")
+
+        response = client.post(
+            reverse("counselor:presentation_board_post_edit", args=[post.pk]),
+            {
+                "title": "바뀌면 안 되는 제목",
+                "content": "수정된 본문",
+                "case": "",
+            },
+        )
+        self.assertRedirects(
+            response,
+            reverse("counselor:presentation_board_detail", args=[post.pk]),
+        )
+        post.refresh_from_db()
+        comment.refresh_from_db()
+        self.assertEqual(post.content, "수정된 본문")
+        self.assertEqual(post.title, default_presentation_post_title("발표자"))
+        self.assertEqual(post.case_id, case.pk)
+        self.assertEqual(post.author_id, self.counselor_a.pk)
+        self.assertEqual(post.cohort, 1)
+        self.assertEqual(post.created_at, created_at)
+        self.assertEqual(post.file.name, original_name)
+        post.file.open("rb")
+        self.assertEqual(post.file.read(), original_bytes)
+        post.file.close()
+        self.assertEqual(comment.content, "기존 개념화")
+        self.assertEqual(comment.post_id, post.pk)
+        self.assertEqual(CasePresentationComment.objects.filter(post=post).count(), 1)
+
+    def test_author_can_replace_post_file(self):
+        post = self._create_post(content="파일교체", file=self._pdf("old.pdf"))
+        old_name = post.file.name
+        client = Client()
+        client.force_login(self.counselor_a)
+        replacement = SimpleUploadedFile(
+            "new.pdf",
+            MINIMAL_PDF + b"\n%replaced\n",
+            content_type="application/pdf",
+        )
+        response = client.post(
+            reverse("counselor:presentation_board_post_edit", args=[post.pk]),
+            {"content": "파일교체", "file": replacement},
+        )
+        self.assertRedirects(
+            response,
+            reverse("counselor:presentation_board_detail", args=[post.pk]),
+        )
+        post.refresh_from_db()
+        self.assertNotEqual(post.file.name, old_name)
+        self.assertFalse(post.file.storage.exists(old_name))
+        post.file.open("rb")
+        self.assertEqual(post.file.read(), MINIMAL_PDF + b"\n%replaced\n")
+        post.file.close()
+        self.assertEqual(post.content, "파일교체")
+
+    def test_peer_cannot_edit_someone_elses_post(self):
+        post = self._create_post(content="원본")
+        client = Client()
+        client.force_login(self.counselor_b)
+        detail = client.get(reverse("counselor:presentation_board_detail", args=[post.pk]))
+        self.assertNotContains(detail, "게시글 수정")
+        response = client.post(
+            reverse("counselor:presentation_board_post_edit", args=[post.pk]),
+            {"content": "가로채기"},
+        )
+        self.assertEqual(response.status_code, 403)
+        post.refresh_from_db()
+        self.assertEqual(post.content, "원본")
+
+    def test_edit_keeps_training_credit_and_rejects_non_pdf(self):
+        case = self._owned_case(self.counselor_a, "CASE-EDIT-CREDIT")
+        post = self._create_post(case=case, content="실적", file=self._pdf("credit.pdf"))
+        before = get_counselor_training_progress(self.counselor_a)
+        before_posts = own_case_supervision_post_count(self.counselor_a, cohort=1)
+        client = Client()
+        client.force_login(self.counselor_a)
+        rejected = client.post(
+            reverse("counselor:presentation_board_post_edit", args=[post.pk]),
+            {
+                "content": "실적 유지",
+                "file": SimpleUploadedFile(
+                    "note.txt",
+                    b"not-a-pdf",
+                    content_type="text/plain",
+                ),
+            },
+        )
+        self.assertEqual(rejected.status_code, 302)
+        post.refresh_from_db()
+        self.assertEqual(post.content, "실적")
+        self.assertTrue(post.file)
+        self.assertTrue(post.file.storage.exists(post.file.name))
+
+        edited = client.post(
+            reverse("counselor:presentation_board_post_edit", args=[post.pk]),
+            {"content": "실적 유지"},
+        )
+        self.assertRedirects(
+            edited,
+            reverse("counselor:presentation_board_detail", args=[post.pk]),
+        )
+        post.refresh_from_db()
+        self.assertEqual(post.content, "실적 유지")
+        self.assertEqual(post.case_id, case.pk)
+        after = get_counselor_training_progress(self.counselor_a)
+        self.assertEqual(
+            after["case_report_submitted_count"],
+            before["case_report_submitted_count"],
+        )
+        self.assertEqual(
+            own_case_supervision_post_count(self.counselor_a, cohort=1),
+            before_posts,
+        )
